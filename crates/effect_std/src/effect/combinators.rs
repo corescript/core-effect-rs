@@ -170,17 +170,6 @@ impl<A, E> Effect<A, E, NoRequirements> {
     }
 }
 
-impl<A, E, R> Effect<A, E, R> {
-    /// The same effect in the environment `NewR`, which `proof` shows provides every service
-    /// `R` requires. The proof is never called: building an `R` needs a
-    /// [`ServiceWitness`](crate::ServiceWitness) for each of its services, which only an
-    /// environment providing them can hand out.
-    #[must_use]
-    pub fn contramap_env<NewR>(self, _proof: impl Fn(&NewR) -> R) -> Effect<A, E, NewR> {
-        self.retype()
-    }
-}
-
 impl<A, E, S: Service> Effect<A, E, Single<S>> {
     /// Provides `service`, eliminating the requirement for it.
     #[must_use]
