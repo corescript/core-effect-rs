@@ -1,0 +1,57 @@
+error[E0277]: `yield_!` in a scoped body takes an `Effect` or a `ScopedEffect`, not `Option<u8>`
+ --> tests/macros/ui/scoped_yield_non_effect.rs:5:33
+  |
+4 |       let _program: Effect<u8> = scoped! {
+  |  ________________________________-
+5 | |         let value: u8 = yield_!(Some(1_u8));
+  | |                                 ^^^^^^^^^^ not an effect this body can yield
+6 | |         Ok(value)
+7 | |     };
+  | |_____- required by a bound introduced by this call
+  |
+  = help: the trait `effect_std::__private::ScopedYieldable<_, _>` is not implemented for `Option<u8>`
+help: the following other types implement trait `effect_std::__private::ScopedYieldable<E, R>`
+ --> src/__private.rs
+  |
+  | / impl<A, E, R> ScopedYieldable<E, R> for Effect<A, E, R>
+  | | where
+  | |     A: Send + 'static,
+  | |     E: Send + Sync + 'static,
+  | |     R: 'static,
+  | |_______________^ `effect_std::Effect<A, E, R>`
+...
+  | / impl<A, E, R> ScopedYieldable<E, R> for ScopedEffect<A, E, R>
+  | | where
+  | |     A: Send + 'static,
+  | |     E: Send + Sync + 'static,
+  | |     R: 'static,
+  | |_______________^ `ScopedEffect<A, E, R>`
+
+error[E0277]: `yield_!` in a scoped body takes an `Effect` or a `ScopedEffect`, not `Option<u8>`
+ --> tests/macros/ui/scoped_yield_non_effect.rs:4:32
+  |
+4 |       let _program: Effect<u8> = scoped! {
+  |  ________________________________^
+5 | |         let value: u8 = yield_!(Some(1_u8));
+6 | |         Ok(value)
+7 | |     };
+  | |_____^ not an effect this body can yield
+  |
+  = help: the trait `effect_std::__private::ScopedYieldable<!, NoRequirements>` is not implemented for `Option<u8>`
+help: the following other types implement trait `effect_std::__private::ScopedYieldable<E, R>`
+ --> src/__private.rs
+  |
+  | / impl<A, E, R> ScopedYieldable<E, R> for Effect<A, E, R>
+  | | where
+  | |     A: Send + 'static,
+  | |     E: Send + Sync + 'static,
+  | |     R: 'static,
+  | |_______________^ `effect_std::Effect<A, E, R>`
+...
+  | / impl<A, E, R> ScopedYieldable<E, R> for ScopedEffect<A, E, R>
+  | | where
+  | |     A: Send + 'static,
+  | |     E: Send + Sync + 'static,
+  | |     R: 'static,
+  | |_______________^ `ScopedEffect<A, E, R>`
+  = note: this error originates in the macro `scoped` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -12,5 +12,23 @@ description = "Procedural macros for ergonomic Effect authoring, services, and l
 [lib]
 proc-macro = true
 
+[dependencies]
+proc-macro-crate.workspace = true
+proc-macro2.workspace = true
+quote.workspace = true
+syn = { workspace = true, features = [
+    "clone-impls",
+    "full",
+    "parsing",
+    "printing",
+    "proc-macro",
+    "visit",
+] }
+
+# The examples in the macros' documentation run against `effect_std`. A path-only dev-dependency is
+# stripped from the published manifest, so the dependency cycle never reaches crates.io.
+[dev-dependencies]
+effect_std = { path = "../effect_std" }
+
 [lints]
 workspace = true

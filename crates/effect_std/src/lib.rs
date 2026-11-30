@@ -29,10 +29,35 @@
 //! # });
 //! ```
 //!
+//! Macros write the plumbing: [`effect!`] and [`#[effect_fn]`](effect_fn) build effects from
+//! sequential code that runs effects with [`yield_!`], [`#[service]`](service) declares a service,
+//! and [`#[environment]`](environment), [`merge_layers!`], [`provide_service!`], and
+//! [`provide!`] combine and provide layers.
+//!
+//! ```
+//! use effect_std::prelude::*;
+//!
+//! #[service("example/Greeter")]
+//! struct Greeter {
+//!     greeting: &'static str,
+//! }
+//!
+//! #[effect_fn("greet", requires(Greeter))]
+//! fn greet(name: &'static str) -> Effect<String, std::convert::Infallible, R> {
+//!     let greeter = yield_!(Greeter);
+//!     Ok(format!("{}, {name}", greeter.greeting))
+//! }
+//!
+//! let program = greet("Ada").provide(Greeter::layer(Greeter { greeting: "Hello" }));
+//! assert_eq!(program.run_sync().ok().as_deref(), Some("Hello, Ada"));
+//! ```
+//!
 //! All public APIs in this crate forbid `unsafe` code.
 
 #![forbid(unsafe_code)]
 
+#[doc(hidden)]
+pub mod __private;
 mod cause;
 mod context;
 mod convert;
@@ -41,6 +66,7 @@ mod exit;
 mod fiber;
 mod generator;
 mod layer;
+mod macros;
 mod managed_runtime;
 mod observability;
 pub mod prelude;
@@ -55,6 +81,7 @@ mod supervision;
 pub use cause::{Cause, CauseAnnotations, Done, Reason};
 pub use context::{Context, Reference};
 pub use effect::{Effect, Restore, Resume, RunError, TimeoutError};
+pub use effect_macros::{effect_fn, environment, service};
 pub use effect_rt::MemoMap;
 pub use effect_rt::{
     Concurrency, Defect, FiberId, ForkInterruptibility, ForkOptions, TypeMismatchDefect,
