@@ -1,0 +1,22 @@
+# This project's commit scopes, one per line. Blank lines and # comments are ignored.
+#
+# `workbench commits check` also accepts Workbench's process scopes (agents, ci, decision, deps,
+# docs, guides, policy, release, rules, skills, templates, treewide, vision) and the
+# name of any proposal file: `proposals/<NNNN>-<slug>.md` is the scope `<NNNN>-<slug>`, so
+# feature work needs no entry here.
+#
+# Add product scopes below as the project grows. Prefer the narrowest scope that accurately
+# describes the change.
+
+# Low-level type-erased fiber runtime (`crates/effect_rt`).
+rt
+# Authoring, service, and layer-composition proc macros (`crates/effect_macros`).
+macros
+# High-level safe typed Effect API (`crates/effect_std`).
+std
+# Deterministic test clock, executor, and test helpers (`crates/effect_testing`).
+testing
+# consumer/, the downstream crate that tests the packaged workspace crates.
+consumer
+# What crates.io receives: Cargo.toml metadata, `include`, READMEs, and license.
+package

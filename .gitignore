@@ -1,0 +1,44 @@
+# macOS
+.DS_Store
+Thumbs.db
+
+# Editor / IDE
+.vscode/
+.idea/
+
+# Cargo build output, including the packaged crate's own directory (target/crate/) and the
+# consumer's build (target/consumer/). rustfmt leaves *.rs.bk behind when it cannot write in place.
+/target/
+**/*.rs.bk
+# The consumer resolves its dependencies afresh, as a new downstream project would. The crate's
+# own Cargo.lock is committed.
+/consumer/Cargo.lock
+
+# The Workbench package link: machine-local, recreated by `mise install`.
+.workbench
+
+# mise — machine-local overrides and their lockfiles. mise.toml and mise.lock are committed.
+mise.local.toml
+mise.*.local.toml
+.mise.local.toml
+.mise/locks/mise.local/
+
+# hk — machine-local hook overrides. hk.pkl is committed.
+hk.local.pkl
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+
+# Environment: values live in the process environment or a local file; only the schema is shared.
+.env
+.env.*
+!.env.schema
+
+# Logs and temp
+*.log
+*.pid
+*.tmp
