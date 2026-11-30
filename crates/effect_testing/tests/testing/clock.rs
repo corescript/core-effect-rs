@@ -92,3 +92,24 @@ fn a_test_clock_layer_starts_at_its_initial_time() {
 
     assert_eq!(run_effect_test(program), start + seconds(5));
 }
+
+#[test]
+fn a_cancelled_sleep_leaves_the_clock() {
+    use effect_rt::Clock;
+
+    let clock = TestClock::new(SystemTime::UNIX_EPOCH);
+    let sleeping = clock.sleep(seconds(5));
+    assert_eq!(clock.sleepers(), 1);
+
+    drop(sleeping);
+    assert_eq!(clock.sleepers(), 0);
+}
+
+#[test]
+fn set_time_can_move_the_clock_backwards() {
+    let program = TestClock::set_time(SystemTime::UNIX_EPOCH + seconds(10))
+        .zip_right(TestClock::set_time(SystemTime::UNIX_EPOCH + seconds(5)))
+        .zip_right(elapsed::<Infallible>());
+
+    assert_eq!(run_effect_test(program), seconds(5));
+}

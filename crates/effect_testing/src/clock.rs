@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, SystemTime};
 
 use effect_rt::{BoxFuture, Clock};
@@ -101,7 +103,7 @@ impl TestClock {
     async fn run_until(&self, target: SystemTime, executor: Option<&TestExecutor>) {
         drain(executor).await;
         while let Some(sleeper) = self.pop_due(target) {
-            // A sleeper whose fiber was interrupted is gone; there is no one to wake.
+            // A sleeper dropped after it was popped has no one left to wake.
             let _ = sleeper.send(());
             drain(executor).await;
         }
@@ -110,8 +112,7 @@ impl TestClock {
     }
 
     fn advance_to(&self, target: SystemTime) {
-        let mut state = self.lock();
-        state.now = state.now.max(target);
+        self.lock().now = target;
     }
 
     fn pop_due(&self, target: SystemTime) -> Option<oneshot::Sender<()>> {
@@ -147,12 +148,30 @@ impl Clock for TestClock {
         let key = (state.now + duration, state.next_sleeper);
         state.next_sleeper += 1;
         state.sleepers.insert(key, wake);
-        Box::pin(async move {
-            if woken.await.is_err() {
-                // The clock is gone, so virtual time can never reach the deadline.
-                std::future::pending::<()>().await;
-            }
-        })
+        Box::pin(Sleep { clock: self.clone(), key, woken })
+    }
+}
+
+/// A sleeper on a test clock: done once the clock wakes it, and gone from the clock once dropped,
+/// so an interrupted sleep leaves nothing behind.
+struct Sleep {
+    clock: TestClock,
+    key: (SystemTime, u64),
+    woken: oneshot::Receiver<()>,
+}
+
+impl Future for Sleep {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<()> {
+        // The clock removes a sleeper only to wake it, so the sender is never dropped unsent.
+        Pin::new(&mut self.woken).poll(cx).map(|_| ())
+    }
+}
+
+impl Drop for Sleep {
+    fn drop(&mut self) {
+        self.clock.lock().sleepers.remove(&self.key);
     }
 }
 
