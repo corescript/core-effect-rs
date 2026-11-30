@@ -42,6 +42,7 @@ mod fiber;
 mod generator;
 mod layer;
 mod managed_runtime;
+mod observability;
 pub mod prelude;
 pub mod references;
 mod requirements;
@@ -61,6 +62,9 @@ pub use fiber::{Fiber, InterruptHandle, SharedFiber};
 pub use generator::{YieldEffect, Yielder};
 pub use layer::Layer;
 pub use managed_runtime::ManagedRuntime;
+pub use observability::{
+    LogEntry, LogLevel, LogMessage, LogSpan, Logger, NoopTracer, StderrLogger, TraceSpan, Tracer,
+};
 pub use requirements::{Has, NoRequirements, Service, ServiceWitness, Single};
 pub use scope::{CloseableScope, ExecutionStrategy, Scope};
 pub use scoped::{ScopedEffect, ScopedYielder};

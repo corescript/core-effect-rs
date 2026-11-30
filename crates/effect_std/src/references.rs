@@ -1,11 +1,13 @@
-//! The built-in [`Reference`]s the runtime reads. A context that does not set one uses its
-//! default.
+//! The built-in [`Reference`]s the runtime and the standard effects read. A context that does
+//! not set one uses its default.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use effect_rt::{Concurrency, LiveClock, MemoMap, TokioScheduler, references as keys};
 
 use crate::context::Reference;
+use crate::observability::{LogLevel, LogSpan, NoopTracer, StderrLogger};
 
 /// The clock effects sleep on and read time from; default the system clock.
 #[derive(Debug, Clone, Copy)]
@@ -73,5 +75,74 @@ impl Reference for CurrentMemoMap {
 
     fn default_value() -> MemoMap {
         MemoMap::new()
+    }
+}
+
+/// The [`Logger`](crate::Logger) logging effects send entries to; default [`StderrLogger`].
+#[derive(Debug, Clone, Copy)]
+pub struct Logger;
+
+impl Reference for Logger {
+    type Value = Arc<dyn crate::Logger>;
+    const ID: &'static str = "effect/Logger";
+
+    fn default_value() -> Self::Value {
+        Arc::new(StderrLogger)
+    }
+}
+
+/// The least severe level logged; entries below it are dropped without calling the logger.
+/// Default [`LogLevel::Info`].
+#[derive(Debug, Clone, Copy)]
+pub struct MinimumLogLevel;
+
+impl Reference for MinimumLogLevel {
+    type Value = LogLevel;
+    const ID: &'static str = "effect/MinimumLogLevel";
+
+    fn default_value() -> LogLevel {
+        LogLevel::Info
+    }
+}
+
+/// The annotations every logged entry carries, by key; default none. Set them with
+/// [`Effect::annotate_logs`](crate::Effect::annotate_logs).
+#[derive(Debug, Clone, Copy)]
+pub struct CurrentLogAnnotations;
+
+impl Reference for CurrentLogAnnotations {
+    type Value = BTreeMap<String, String>;
+    const ID: &'static str = "effect/CurrentLogAnnotations";
+
+    fn default_value() -> Self::Value {
+        BTreeMap::new()
+    }
+}
+
+/// The log spans every logged entry carries, innermost first; default none. Open them with
+/// [`Effect::with_log_span`](crate::Effect::with_log_span).
+#[derive(Debug, Clone, Copy)]
+pub struct CurrentLogSpans;
+
+impl Reference for CurrentLogSpans {
+    type Value = Vec<LogSpan>;
+    const ID: &'static str = "effect/CurrentLogSpans";
+
+    fn default_value() -> Self::Value {
+        Vec::new()
+    }
+}
+
+/// The [`Tracer`](crate::Tracer) that observes [`Effect::with_span`](crate::Effect::with_span)
+/// spans; default [`NoopTracer`].
+#[derive(Debug, Clone, Copy)]
+pub struct Tracer;
+
+impl Reference for Tracer {
+    type Value = Arc<dyn crate::Tracer>;
+    const ID: &'static str = "effect/Tracer";
+
+    fn default_value() -> Self::Value {
+        Arc::new(NoopTracer)
     }
 }

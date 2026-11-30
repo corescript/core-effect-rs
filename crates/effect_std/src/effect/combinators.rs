@@ -7,6 +7,7 @@ use crate::cause::Cause;
 use crate::context::Context;
 use crate::convert::{fail_once, succeed_once, typed, typed_cause};
 use crate::effect::Effect;
+use crate::observability::traced;
 use crate::requirements::{NoRequirements, Service, Single};
 
 impl<A, E, R> Effect<A, E, R>
@@ -140,10 +141,11 @@ where
         Self::from_raw_unchecked(RawEffect::sleep(duration).zip_right(self.raw))
     }
 
-    /// Runs `self` inside the span `name`; failures passing out of it record the span.
+    /// Runs `self` inside the span `name`; failures passing out of it record the span, and the
+    /// fiber's [`Tracer`](crate::Tracer) sees the span start and end.
     #[must_use]
     pub fn with_span(self, name: impl Into<Arc<str>>) -> Self {
-        Self::from_raw_unchecked(self.raw.with_span(name))
+        Self::from_raw_unchecked(traced(self.raw, name.into()))
     }
 }
 
