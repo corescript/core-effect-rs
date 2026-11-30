@@ -70,6 +70,7 @@ mod macros;
 mod managed_runtime;
 mod observability;
 pub mod prelude;
+mod primitives;
 mod random;
 pub mod references;
 mod requirements;
@@ -84,7 +85,8 @@ pub use effect::{Effect, Restore, Resume, RunError, TimeoutError};
 pub use effect_macros::{effect_fn, environment, service};
 pub use effect_rt::MemoMap;
 pub use effect_rt::{
-    Concurrency, Defect, FiberId, ForkInterruptibility, ForkOptions, TypeMismatchDefect,
+    Concurrency, Defect, FiberId, ForkInterruptibility, ForkOptions, QueueStrategy,
+    TypeMismatchDefect,
 };
 pub use exit::Exit;
 pub use fiber::{Fiber, InterruptHandle, SharedFiber};
@@ -93,6 +95,10 @@ pub use layer::Layer;
 pub use managed_runtime::ManagedRuntime;
 pub use observability::{
     LogEntry, LogLevel, LogMessage, LogSpan, Logger, NoopTracer, StderrLogger, TraceSpan, Tracer,
+};
+pub use primitives::{
+    Deferred, Dequeue, Enqueue, Latch, PartitionedSemaphore, PubSub, Queue, QueueError, Ref,
+    Semaphore, Subscription, SynchronizedRef,
 };
 pub use requirements::{Has, NoRequirements, Service, ServiceWitness, Single};
 pub use schedule::{
