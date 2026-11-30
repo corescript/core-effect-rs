@@ -1,9 +1,59 @@
-//! Safe, idiomatic, strongly typed Rust projection of Effect 4.
+//! Safe, idiomatic, strongly typed Rust projection of [Effect](https://effect.website) 4.
 //!
-//! `effect_std` is a zero-duplication typed layer over [`effect_rt`]. All public APIs in this
-//! crate forbid `unsafe` code.
+//! An [`Effect<A, E, R>`](Effect) describes a computation that succeeds with an `A`, fails with
+//! an `E`, and requires the environment `R`; `rustc` checks all three. Effects are lazy and run
+//! on fibers of the [`effect_rt`] runtime, which owns every execution semantic: interruption,
+//! supervision, finalizers, and scheduling. This crate adds only types.
+//!
+//! ```
+//! use std::sync::Arc;
+//! use effect_std::prelude::*;
+//!
+//! struct Greeter {
+//!     greeting: &'static str,
+//! }
+//! impl Service for Greeter {
+//!     const ID: &'static str = "example/Greeter";
+//! }
+//!
+//! fn greet<R: Has<Greeter>>(name: &'static str) -> Effect<String, std::convert::Infallible, R> {
+//!     Effect::generator(move |y| async move {
+//!         let greeter: Arc<Greeter> = y.service::<Greeter>().await;
+//!         Ok(format!("{}, {name}", greeter.greeting))
+//!     })
+//! }
+//!
+//! # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+//! let program = greet("Ada").provide_service(Greeter { greeting: "Hello" });
+//! assert_eq!(program.run().await.ok().as_deref(), Some("Hello, Ada"));
+//! # });
+//! ```
+//!
+//! All public APIs in this crate forbid `unsafe` code.
 
 #![forbid(unsafe_code)]
 
-/// Re-export of the underlying low-level runtime crate for boundary interop.
+mod cause;
+mod context;
+mod convert;
+mod effect;
+mod exit;
+mod fiber;
+mod generator;
+pub mod prelude;
+pub mod references;
+mod requirements;
+
+pub use cause::{Cause, CauseAnnotations, Done, Reason};
+pub use context::{Context, Reference};
+pub use effect::{Effect, Restore, Resume, RunError, TimeoutError};
+pub use effect_rt::{
+    Concurrency, Defect, FiberId, ForkInterruptibility, ForkOptions, TypeMismatchDefect,
+};
+pub use exit::Exit;
+pub use fiber::{Fiber, InterruptHandle, SharedFiber};
+pub use generator::{YieldEffect, Yielder};
+pub use requirements::{Has, NoRequirements, Service, ServiceWitness, Single};
+
+/// The low-level runtime this crate projects, for interop with erased effects.
 pub use effect_rt as runtime;

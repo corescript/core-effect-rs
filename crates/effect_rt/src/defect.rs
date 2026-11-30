@@ -46,6 +46,13 @@ impl Defect {
         }
     }
 
+    /// The defect carrying `payload` as well, keeping its message and location.
+    #[must_use]
+    pub fn and_payload<P: Any + Send + Sync>(mut self, payload: P) -> Self {
+        self.payload = Some(Arc::new(payload));
+        self
+    }
+
     /// The defect a caught panic becomes: its `&str` or `String` message, or a generic one.
     #[must_use]
     pub fn from_panic(panic: &(dyn Any + Send)) -> Self {

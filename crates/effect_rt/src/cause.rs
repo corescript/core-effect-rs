@@ -110,12 +110,24 @@ impl RawCauseAnnotations {
         self.spans.iter().map(|span| &**span)
     }
 
-    fn merge(&mut self, other: Self) {
+    /// Adds `value` under `key`.
+    pub fn insert(&mut self, key: impl Into<Cow<'static, str>>, value: impl Into<Arc<str>>) {
+        self.entries.push((key.into(), value.into()));
+    }
+
+    /// Records the span `name`, once.
+    pub fn push_span(&mut self, name: impl Into<Arc<str>>) {
+        let name = name.into();
+        if !self.spans.contains(&name) {
+            self.spans.push(name);
+        }
+    }
+
+    /// Adds every annotation and span of `other`.
+    pub fn merge(&mut self, other: Self) {
         self.entries.extend(other.entries);
         for span in other.spans {
-            if !self.spans.contains(&span) {
-                self.spans.push(span);
-            }
+            self.push_span(span);
         }
     }
 }
@@ -190,17 +202,14 @@ impl RawCause {
         key: impl Into<Cow<'static, str>>,
         value: impl Into<Arc<str>>,
     ) -> Self {
-        self.annotations.entries.push((key.into(), value.into()));
+        self.annotations.insert(key, value);
         self
     }
 
     /// The cause recording that it passed through the span `name`.
     #[must_use]
     pub fn with_span(mut self, name: impl Into<Arc<str>>) -> Self {
-        let name = name.into();
-        if !self.annotations.spans.contains(&name) {
-            self.annotations.spans.push(name);
-        }
+        self.annotations.push_span(name);
         self
     }
 

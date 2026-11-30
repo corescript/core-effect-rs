@@ -27,3 +27,9 @@ pub use effect_std as std;
 #[cfg(feature = "testing")]
 #[doc(inline)]
 pub use effect_testing as testing;
+
+/// The types, traits, and macros most effect code uses: `use core_effect::prelude::*;`.
+pub mod prelude {
+    #[doc(no_inline)]
+    pub use effect_std::prelude::*;
+}

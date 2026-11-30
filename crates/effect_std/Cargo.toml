@@ -11,6 +11,11 @@ description = "Safe, idiomatic Rust projection of Effect 4 built on effect_rt"
 
 [dependencies]
 effect_rt.workspace = true
+# `sync` provides the one-shot channel behind `Effect::async_callback`.
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true
