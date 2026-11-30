@@ -7,12 +7,13 @@ use effect_std::{Context, Effect, Exit, LogLevel, NoRequirements, references};
 use crate::clock::TestClock;
 use crate::executor::{CurrentTestExecutor, TestExecutor};
 use crate::logger::{CurrentTestLogger, TestLogger};
+use crate::random::TestRandom;
 
 /// Runs `effect` on a new test runtime and returns its value.
 ///
 /// The runtime is a single-threaded Tokio runtime whose fibers run on a [`TestExecutor`], with a
-/// [`TestClock`] reading the Unix epoch, and a [`TestLogger`] that captures entries at every
-/// level.
+/// [`TestClock`] reading the Unix epoch, a [`TestRandom`] seeded with `0`, and a [`TestLogger`]
+/// that captures entries at every level.
 ///
 /// # Panics
 ///
@@ -52,9 +53,9 @@ where
 
 fn test_context() -> Context<NoRequirements> {
     let (executor, logger) = (TestExecutor::new(), TestLogger::new());
-    let clock = TestClock::new(SystemTime::UNIX_EPOCH);
-    let context = clock
-        .context()
+    let clock = TestClock::new(SystemTime::UNIX_EPOCH).installed_in(&Context::empty());
+    let context = TestRandom::new(0)
+        .installed_in(&clock)
         .with_reference::<references::Scheduler>(Arc::new(executor.clone()))
         .with_reference::<CurrentTestExecutor>(Some(executor))
         .with_reference::<references::Logger>(Arc::new(logger.clone()))

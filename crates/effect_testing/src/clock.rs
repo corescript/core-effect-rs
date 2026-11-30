@@ -40,11 +40,15 @@ impl TestClock {
     /// `start`.
     #[must_use]
     pub fn layer<E, In>(start: SystemTime) -> Layer<NoRequirements, E, In> {
-        Layer::succeed_context(Self::new(start).context())
+        Layer::succeed_context(Self::new(start).installed_in(&Context::empty()))
     }
 
-    pub(crate) fn context(&self) -> Context<NoRequirements> {
-        Context::empty()
+    /// `context` with this clock as the one effects read and sleep on.
+    pub(crate) fn installed_in(
+        &self,
+        context: &Context<NoRequirements>,
+    ) -> Context<NoRequirements> {
+        context
             .with_reference::<references::Clock>(Arc::new(self.clone()))
             .with_reference::<CurrentTestClock>(Some(self.clone()))
     }

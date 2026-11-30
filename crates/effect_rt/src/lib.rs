@@ -69,7 +69,7 @@ pub use fiber_registry::{FailureCopier, RawFiberRegistry, RegistryRunOptions};
 pub use fork::{ForkInterruptibility, ForkOptions};
 pub use generator::{GenSlot, GenYield};
 pub use layer::{LayerId, MemoMap, RawLayer};
-pub use random::{LiveRandom, Random};
+pub use random::{LiveRandom, Random, SeededRandom};
 pub use runtime::{RunFuture, run, run_fork, run_sync};
 pub use scheduler::{Scheduler, TokioScheduler};
 pub use scope::{ExecutionStrategy, FinalizerKey, RawScope};

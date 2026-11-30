@@ -49,6 +49,27 @@ impl Random for LiveRandom {
     }
 }
 
+/// A `SplitMix64` generator with its own state, starting from `seed`: the same seed always
+/// draws the same sequence, which makes it the generator for reproducible tests.
+#[derive(Debug)]
+pub struct SeededRandom {
+    state: AtomicU64,
+}
+
+impl SeededRandom {
+    /// A generator whose sequence is determined by `seed`.
+    #[must_use]
+    pub const fn new(seed: u64) -> Self {
+        Self { state: AtomicU64::new(seed) }
+    }
+}
+
+impl Random for SeededRandom {
+    fn next_u64(&self) -> u64 {
+        mix(self.state.fetch_add(GOLDEN_GAMMA, Ordering::Relaxed).wrapping_add(GOLDEN_GAMMA))
+    }
+}
+
 /// The `SplitMix64` output function: a bijective avalanche of the generator state.
 fn mix(state: u64) -> u64 {
     let mixed = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -58,7 +79,7 @@ fn mix(state: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiveRandom, Random, mix};
+    use super::{LiveRandom, Random, SeededRandom, mix};
 
     struct Fixed(u64);
 
@@ -81,6 +102,11 @@ mod tests {
         assert!(!Fixed(1 << 63).next_bool());
         assert!(Fixed(u64::MAX).next_bool());
         assert!(!Fixed(0).next_bool());
+    }
+
+    #[test]
+    fn a_seeded_generator_starts_the_reference_sequence() {
+        assert_eq!(SeededRandom::new(0).next_u64(), 0xE220_A839_7B1D_CDAF);
     }
 
     #[test]

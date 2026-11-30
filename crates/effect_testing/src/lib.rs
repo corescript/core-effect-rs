@@ -3,8 +3,8 @@
 //!
 //! [`run_effect_test`] runs an effect on a single-threaded test runtime. Its fibers run on a
 //! [`TestExecutor`], which knows when every fiber has finished or parked; time comes from a
-//! [`TestClock`], which moves only when the test moves it; and log entries go to a
-//! [`TestLogger`].
+//! [`TestClock`], which moves only when the test moves it; random draws come from a seeded
+//! [`TestRandom`]; and log entries go to a [`TestLogger`].
 //!
 //! ```
 //! use std::convert::Infallible;
@@ -28,9 +28,11 @@ mod activity;
 mod clock;
 mod executor;
 mod logger;
+mod random;
 mod run;
 
 pub use clock::TestClock;
 pub use executor::TestExecutor;
 pub use logger::TestLogger;
+pub use random::TestRandom;
 pub use run::{run_effect_test, run_effect_test_exit};

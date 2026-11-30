@@ -4,4 +4,5 @@
 mod clock;
 mod executor;
 mod logger;
+mod random;
 mod support;
