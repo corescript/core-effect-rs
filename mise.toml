@@ -95,6 +95,10 @@ description = "Build the rustdoc docs.rs will publish for every workspace crate;
 env = { RUSTDOCFLAGS = "-D warnings" }
 run = "cargo doc --workspace --locked --no-deps"
 
+[tasks.bench]
+description = "Measure 1,000,000-step trampoline throughput against a plain Tokio task"
+run = "cargo bench --locked -p effect_std --bench trampoline"
+
 [tasks.package]
 description = "Build every workspace .crate into target/crate/package/, unpack each there, and verify it compiles"
 # The verification build compiles the unpacked copies with the same unit hashes as the working
