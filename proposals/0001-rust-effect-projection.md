@@ -2,8 +2,8 @@
 id: proposal.0001
 title: Rust-First Effect Projection
 authors: [Mark Malstrom]
-status: awaiting-implementation
-pull-request: "https://github.com/corescript/core-effect-rs/pull/1"
+status: active-review
+pull-request: https://github.com/corescript/core-effect-rs/pull/1
 issues: []
 supersedes: []
 ---
