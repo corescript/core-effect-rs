@@ -130,3 +130,27 @@ async fn built_layers_expose_their_context_in_a_scope() {
 
     assert_eq!(program.run().await.ok(), Some("built"));
 }
+
+#[tokio::test]
+async fn a_retried_layer_builds_again_until_it_succeeds_or_the_schedule_ends() {
+    let flaky = |attempts: &Arc<AtomicUsize>, failures: usize| -> Layer<Single<Database>, String> {
+        let attempts = Arc::clone(attempts);
+        Layer::effect(Effect::suspend(move || {
+            if attempts.fetch_add(1, Ordering::SeqCst) < failures {
+                Effect::fail(String::from("starting"))
+            } else {
+                Effect::succeed(Database { url: "ready" })
+            }
+        }))
+    };
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let recovered = url().provide(flaky(&attempts, 2).retry(effect_std::Schedule::recurs(5)));
+    assert_eq!(recovered.run().await.ok(), Some("ready"));
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let exhausted = url().provide(flaky(&attempts, 9).retry(effect_std::Schedule::recurs(2)));
+    assert!(matches!(exhausted.run().await, Err(RunError::Fail(error)) if error == "starting"));
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+}

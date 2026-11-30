@@ -7,6 +7,7 @@ use crate::cause::Cause;
 use crate::context::Context;
 use crate::convert::{cause_from_shared_raw, fail_once, succeed_once, typed};
 use crate::effect::Effect;
+use crate::schedule::Schedule;
 
 impl<Out, E, In> Layer<Out, E, In>
 where
@@ -24,6 +25,21 @@ where
             inner.build(&memo, &scope).catch_cause(move |cause| {
                 handler(cause_from_shared_raw(cause)).raw.build(&memo, &scope)
             })
+        }))
+    }
+
+    /// Builds the layer again after each typed failure while `schedule` recurs, waiting its
+    /// delays on the context's clock; each attempt builds the layer anew rather than replaying
+    /// the failure it shares. Fails with the last error once the schedule ends.
+    #[must_use]
+    pub fn retry<X: Send + 'static>(self, schedule: Schedule<X, E, E, In>) -> Self {
+        let attempt = self.raw.fresh();
+        Self::from_raw_unchecked(RawLayer::new(move |memo, scope| {
+            let built = attempt.build(memo, scope);
+            let owned = built.catch_cause(|cause| fail_once(cause_from_shared_raw::<E>(cause)));
+            Effect::<RawContext, E, In>::from_raw_unchecked(owned)
+                .retry(schedule.clone())
+                .into_raw()
         }))
     }
 
