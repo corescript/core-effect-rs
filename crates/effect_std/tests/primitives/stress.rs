@@ -12,7 +12,7 @@ use effect_std::{
     Queue, Ref, RunError, Semaphore, Subscription, SynchronizedRef,
 };
 
-use crate::support::{Log, PATIENCE, Plain, entries, joined, lock, now, record};
+use crate::support::{Log, PATIENCE, Plain, entries, joined, lock, now, record, subscribe};
 
 /// A deterministic pseudo-random sequence, so every run exercises the same mix.
 struct Lcg(u64);
@@ -329,8 +329,7 @@ fn publisher(pubsub: &PubSub<u64>, messages: Range<u64>, published: &Log<u64>) -
 async fn a_pubsub_delivers_every_message_once_in_order_despite_interruptions() {
     const MESSAGES: u64 = 250;
     let pubsub: PubSub<u64> = now(PubSub::bounded::<(), _>(4));
-    let subscriptions: Vec<Subscription<u64>> =
-        (0..4).map(|_| now(pubsub.subscribe::<(), _>())).collect();
+    let subscriptions: Vec<Subscription<u64>> = (0..4).map(|_| subscribe(&pubsub)).collect();
     let logs: Vec<Log<u64>> = subscriptions.iter().map(|_| Log::default()).collect();
     let published = Log::<u64>::default();
     let mut consumers: Vec<_> = subscriptions

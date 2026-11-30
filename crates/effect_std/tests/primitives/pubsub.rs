@@ -1,13 +1,9 @@
-use effect_std::{PubSub, RunError, Subscription};
+use effect_std::{Effect, PubSub, RunError, Subscription};
 
-use crate::support::{Plain, interrupted, joined, now, suspended, suspends};
+use crate::support::{Plain, interrupted, joined, now, subscribe, suspended, suspends};
 
 fn bounded(capacity: usize) -> PubSub<u32> {
     now(PubSub::bounded::<(), _>(capacity))
-}
-
-fn subscribe(pubsub: &PubSub<u32>) -> Subscription<u32> {
-    now(pubsub.subscribe::<(), _>())
 }
 
 fn take_all(subscription: &Subscription<u32>) -> Vec<u32> {
@@ -124,20 +120,6 @@ async fn unsubscribing_frees_room_and_interrupts_takers() {
     assert!(matches!(idle.remaining::<(), _>().run_sync(), Err(RunError::Interrupted)));
 }
 
-#[test]
-fn dropping_the_last_clone_of_a_subscription_unsubscribes() {
-    let pubsub = bounded(1);
-    let subscription = subscribe(&pubsub);
-    let clone = subscription.clone();
-    assert!(pubsub.publish_unsafe(1));
-
-    drop(subscription);
-    assert!(!pubsub.publish_unsafe(2));
-    drop(clone);
-    assert_eq!(now(pubsub.size::<(), _>()), 0);
-    assert!(pubsub.publish_unsafe(2));
-}
-
 #[tokio::test]
 async fn shutdown_ends_subscriptions_and_interrupts_waiting_publishers() {
     let pubsub = bounded(1);
@@ -176,4 +158,13 @@ async fn an_interrupted_publisher_publishes_nothing() {
     assert!(matches!(interrupted(publisher).await, Err(RunError::Interrupted)));
     assert_eq!(take_all(&subscription), vec![1]);
     assert_eq!(now(subscription.take_up_to::<(), _>(1)), Vec::<u32>::new());
+}
+
+#[test]
+fn a_subscription_ends_when_its_scope_closes() {
+    let pubsub = bounded(1);
+    let subscription = now(Effect::scoped(pubsub.subscribe::<(), _>()));
+
+    assert!(matches!(subscription.take::<(), _>().run_sync(), Err(RunError::Interrupted)));
+    assert!(pubsub.publish_unsafe(1), "the ended subscription holds no room");
 }

@@ -129,3 +129,12 @@ where
     entered.opened().await;
     fiber
 }
+
+/// Subscribes in a scope the test never closes, so the subscription lasts until unsubscribed.
+pub(crate) fn subscribe<A: Clone + Send + Sync + 'static>(
+    pubsub: &effect_std::PubSub<A>,
+) -> effect_std::Subscription<A> {
+    let strategy = effect_std::ExecutionStrategy::Sequential;
+    let scope = now(effect_std::CloseableScope::make::<(), _>(strategy));
+    now(pubsub.subscribe::<(), _>().provide_scope(&scope.as_scope()))
+}

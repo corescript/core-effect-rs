@@ -3,7 +3,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use effect_rt::{GenSlot, RawEffect, RawExit, RawFailure, RawFiber, RawValue};
+use effect_rt::{GenSlot, RawContext, RawEffect, RawExit, RawFailure, RawFiber, RawValue};
 
 use crate::cause::Cause;
 use crate::convert::{fail_once, succeed_once, typed, typed_cause};
@@ -50,6 +50,14 @@ where
     E: Send + Sync + 'static,
     R: 'static,
 {
+    /// Runs the scoped effect with what it acquires added to `scope`, which stays open after the
+    /// effect ends: closing it is up to the caller.
+    #[must_use]
+    pub fn provide_scope(self, scope: &Scope) -> Effect<A, E, R> {
+        let context = RawContext::empty().insert(Scope::ID, scope.clone().into_context_entry());
+        Effect::from_raw_unchecked(self.raw.provide_context(context))
+    }
+
     /// Transforms the success value with `f`.
     #[must_use]
     pub fn map<B: Send + 'static>(

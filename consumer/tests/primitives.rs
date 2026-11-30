@@ -4,7 +4,7 @@ use std::convert::Infallible;
 
 use effect_std::{
     Cause, Deferred, Dequeue, Effect, Enqueue, Latch, PubSub, Queue, QueueError, QueueStrategy,
-    Ref, RunError, Semaphore, Subscription, SynchronizedRef,
+    Ref, RunError, ScopedEffect, Semaphore, Subscription, SynchronizedRef,
 };
 
 fn assert_send_sync<T: Send + Sync>() {}
@@ -60,11 +60,11 @@ async fn a_deferred_and_a_latch_coordinate_fibers() {
 #[tokio::test]
 async fn refs_semaphores_and_pubsubs_compose() {
     let (counter, semaphore) = (Ref::make_unsafe(0_u32), Semaphore::make_unsafe(1));
-    let program: Effect<Vec<u32>> = Effect::generator(move |y| {
+    let program: Effect<Vec<u32>> = Effect::scoped(ScopedEffect::generator(move |y| {
         let (counter, semaphore) = (counter.clone(), semaphore.clone());
         async move {
             let pubsub = y.run(PubSub::bounded(4)).await;
-            let subscription = y.run(pubsub.subscribe()).await;
+            let subscription = y.scoped(pubsub.subscribe()).await;
             for _ in 0..3 {
                 let next =
                     y.run(semaphore.with_permits(1, counter.update_and_get(|n| n + 1))).await;
@@ -72,6 +72,6 @@ async fn refs_semaphores_and_pubsubs_compose() {
             }
             Ok(y.run(subscription.take_all()).await)
         }
-    });
+    }));
     assert_eq!(program.run().await.ok(), Some(vec![1, 2, 3]));
 }

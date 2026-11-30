@@ -8,7 +8,6 @@ use crate::convert::{succeed_once, typed};
 use crate::effect::Effect;
 use crate::exit::Exit;
 use crate::fiber::Fiber;
-use crate::requirements::Service;
 use crate::scope::{CloseableScope, Scope, erased_exit};
 
 impl<A, E, R> Effect<A, E, R>
@@ -21,14 +20,7 @@ where
     /// acquired; the result keeps every requirement of `R`.
     #[must_use]
     pub fn scoped(scoped: ScopedEffect<A, E, R>) -> Self {
-        Self::scoped_with(move |scope| {
-            Self::from_raw_unchecked(
-                scoped.raw.clone().provide_context(
-                    effect_rt::RawContext::empty()
-                        .insert(Scope::ID, scope.clone().into_context_entry()),
-                ),
-            )
-        })
+        Self::scoped_with(move |scope| scoped.clone().provide_scope(scope))
     }
 
     /// Opens a scope, runs the effect `f` builds from it, and closes the scope with its exit.

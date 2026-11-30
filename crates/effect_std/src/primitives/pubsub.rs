@@ -7,6 +7,7 @@ use effect_rt::{QueueStrategy, RawPubSub, RawSubscription, RawValue};
 
 use crate::effect::Effect;
 use crate::primitives::raw::{convert, message, messages, sync};
+use crate::scoped::ScopedEffect;
 
 /// A broadcast channel: Effect's `PubSub`.
 ///
@@ -17,15 +18,15 @@ use crate::primitives::raw::{convert, message, messages, sync};
 /// with no subscriber are discarded. Clones share the pubsub.
 ///
 /// ```
-/// use effect_std::{Effect, PubSub};
+/// use effect_std::{Effect, PubSub, ScopedEffect};
 ///
 /// # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
-/// let program: Effect<Vec<&str>> = Effect::generator(|y| async move {
+/// let program: Effect<Vec<&str>> = Effect::scoped(ScopedEffect::generator(|y| async move {
 ///     let pubsub = y.run(PubSub::bounded(8)).await;
-///     let subscription = y.run(pubsub.subscribe()).await;
+///     let subscription = y.scoped(pubsub.subscribe()).await;
 ///     y.run(pubsub.publish_all(["a", "b"])).await;
 ///     Ok(y.run(subscription.take_all()).await)
-/// });
+/// }));
 /// assert_eq!(program.run().await.ok(), Some(vec!["a", "b"]));
 /// # });
 /// ```
@@ -99,13 +100,18 @@ where
         Effect::from_raw_unchecked(self.raw.publish_all(messages.collect()))
     }
 
-    /// Subscribes, succeeding with a [`Subscription`] that receives every message published
-    /// from now on. The subscription ends when it is unsubscribed or its last clone is dropped.
+    /// Subscribes in the current scope, succeeding with a [`Subscription`] that receives every
+    /// message published from now on, until the scope closes or it is unsubscribed.
     #[must_use]
-    pub fn subscribe<E, R>(&self) -> Effect<Subscription<A>, E, R> {
-        Effect::from_raw_unchecked(convert(self.raw.subscribe(), |raw: RawSubscription| {
+    pub fn subscribe<E: Send + Sync + 'static, R: 'static>(
+        &self,
+    ) -> ScopedEffect<Subscription<A>, E, R> {
+        let subscribing = Effect::from_raw_unchecked(convert(self.raw.subscribe(), |raw| {
             RawValue::owned(Subscription::<A> { raw, _marker: PhantomData })
-        }))
+        }));
+        Effect::acquire_release(subscribing, |subscription: Subscription<A>, _| {
+            subscription.unsubscribe::<std::convert::Infallible, R>()
+        })
     }
 
     /// Shuts the pubsub down: discards unread messages, ends every subscription, interrupts
@@ -146,8 +152,8 @@ impl<A> fmt::Debug for PubSub<A> {
 /// One subscriber's view of a [`PubSub`]: the messages published since it subscribed.
 ///
 /// Taking from a subscription that has ended, or whose pubsub shut down, interrupts the taker.
-/// Clones share the subscription, which ends when it is unsubscribed or its last clone is
-/// dropped.
+/// Clones share the subscription, which ends when the scope it was made in closes or it is
+/// unsubscribed.
 pub struct Subscription<A> {
     raw: RawSubscription,
     _marker: PhantomData<fn() -> A>,
