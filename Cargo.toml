@@ -21,12 +21,14 @@ repository = "https://github.com/corescript/core-effect-rs"
 rust-version = "1.100"
 
 # Each internal entry's `version` is owned by that crate's Knope package (knope.toml), together
-# with the crate's own Cargo.toml, Cargo.lock, and consumer/Cargo.toml. Do not edit them by hand.
+# with the crate's own Cargo.toml and Cargo.lock. Do not edit them by hand.
 [workspace.dependencies]
 effect_macros = { version = "0.0.0", path = "crates/effect_macros" }
 effect_rt = { version = "0.0.0", path = "crates/effect_rt" }
 effect_std = { version = "0.0.0", path = "crates/effect_std" }
 effect_testing = { version = "0.0.0", path = "crates/effect_testing" }
+# The one async runtime the workspace builds on. Each crate enables only the features it uses.
+tokio = { version = "1.38", default-features = false }
 
 # Lint levels are part of the gate: Clippy and rustdoc run with `-D warnings`, so every `warn`
 # here fails `mise run check`. Silence one on the item with `#[expect(..., reason = "...")]`.

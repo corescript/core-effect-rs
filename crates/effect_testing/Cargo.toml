@@ -9,8 +9,5 @@ repository.workspace = true
 rust-version.workspace = true
 description = "Deterministic TestClock, TestExecutor, TestRandom, and TestLogger for effect_std"
 
-[dependencies]
-effect_std.workspace = true
-
 [lints]
 workspace = true

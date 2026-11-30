@@ -18,6 +18,7 @@ effect_macros = { path = "../target/crate/package/effect_macros-0.0.0" }
 effect_rt = { path = "../target/crate/package/effect_rt-0.0.0" }
 effect_std = { path = "../target/crate/package/effect_std-0.0.0" }
 effect_testing = { path = "../target/crate/package/effect_testing-0.0.0" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [features]
 # Builds the facade with its optional `core_effect::testing` re-export, as a downstream crate's
