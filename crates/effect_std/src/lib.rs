@@ -44,8 +44,10 @@ mod layer;
 mod managed_runtime;
 mod observability;
 pub mod prelude;
+mod random;
 pub mod references;
 mod requirements;
+mod schedule;
 mod scope;
 mod scoped;
 mod supervision;
@@ -66,6 +68,10 @@ pub use observability::{
     LogEntry, LogLevel, LogMessage, LogSpan, Logger, NoopTracer, StderrLogger, TraceSpan, Tracer,
 };
 pub use requirements::{Has, NoRequirements, Service, ServiceWitness, Single};
+pub use schedule::{
+    Cron, CronField, CronParseError, Schedule, ScheduleDecision, ScheduleDriver, ScheduleMetadata,
+    ScheduleStep,
+};
 pub use scope::{CloseableScope, ExecutionStrategy, Scope};
 pub use scoped::{ScopedEffect, ScopedYielder};
 pub use supervision::{FiberHandle, FiberMap, FiberSet};

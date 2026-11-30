@@ -2,7 +2,10 @@
 
 use std::convert::Infallible;
 
-use effect_std::{Cause, Concurrency, Defect, Effect, Exit, NoRequirements, RunError};
+use effect_std::{
+    Cause, Concurrency, Cron, CronField, CronParseError, Defect, Effect, Exit, NoRequirements,
+    RunError, Schedule, ScheduleMetadata,
+};
 
 fn assert_send_sync<T: Send + Sync>() {}
 
@@ -12,6 +15,29 @@ fn effects_fibers_and_runtime_values_cross_threads() {
     assert_send_sync::<Cause<String>>();
     assert_send_sync::<Exit<u8, String>>();
     assert_send_sync::<RunError<String>>();
+    assert_send_sync::<Schedule<u8, String, String, NoRequirements>>();
+    assert_send_sync::<ScheduleMetadata<String, u8>>();
+    assert_send_sync::<Cron>();
+}
+
+#[test]
+fn schedules_retry_and_repeat_effects() {
+    let failing: Effect<u8, String> = Effect::fail(String::from("busy"));
+    let retried = failing.retry(Schedule::recurs(2).while_(|meta| meta.input == "busy"));
+    assert!(matches!(retried.run_sync(), Err(RunError::Fail(error)) if error == "busy"));
+
+    let tick: Effect<u8, String> = Effect::succeed(1);
+    assert_eq!(tick.repeat(Schedule::recurs(3)).run_sync().ok(), Some(3));
+}
+
+#[test]
+fn cron_parse_errors_name_the_field() {
+    let error: Box<dyn std::error::Error> = Box::new(CronParseError::FieldCount { found: 1 });
+    assert!(!error.to_string().is_empty());
+    assert!(matches!(
+        Cron::parse("* * * * MON-"),
+        Err(CronParseError::InvalidField { field: CronField::DayOfWeek, .. })
+    ));
 }
 
 #[tokio::test]

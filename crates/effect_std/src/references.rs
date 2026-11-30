@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use effect_rt::{Concurrency, LiveClock, MemoMap, TokioScheduler, references as keys};
+use effect_rt::{Concurrency, LiveClock, LiveRandom, MemoMap, TokioScheduler, references as keys};
 
 use crate::context::Reference;
 use crate::observability::{LogLevel, LogSpan, NoopTracer, StderrLogger};
@@ -144,5 +144,19 @@ impl Reference for Tracer {
 
     fn default_value() -> Self::Value {
         Arc::new(NoopTracer)
+    }
+}
+
+/// The generator effects draw random numbers from; default a process-wide `SplitMix64`
+/// generator seeded by the operating system.
+#[derive(Debug, Clone, Copy)]
+pub struct Random;
+
+impl Reference for Random {
+    type Value = Arc<dyn effect_rt::Random>;
+    const ID: &'static str = keys::RANDOM;
+
+    fn default_value() -> Self::Value {
+        Arc::new(LiveRandom)
     }
 }

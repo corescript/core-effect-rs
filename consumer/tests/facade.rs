@@ -22,7 +22,8 @@ fn greet<R: Has<Greeter>>(name: &'static str) -> Effect<String, std::convert::In
 #[tokio::test]
 async fn the_prelude_is_enough_to_write_and_run_a_program() {
     let program = greet("Ada").provide_service(Greeter { greeting: "Hello" });
-    assert_eq!(program.run().await.ok().as_deref(), Some("Hello, Ada"));
+    let repeated = program.repeat(Schedule::recurs(1).map(|meta| meta.input));
+    assert_eq!(repeated.run().await.ok().as_deref(), Some("Hello, Ada"));
 }
 
 #[test]

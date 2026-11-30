@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::clock::{Clock, LiveClock};
 use crate::concurrency::Concurrency;
 use crate::context::RawContext;
+use crate::random::{LiveRandom, Random};
 use crate::scheduler::{Scheduler, TokioScheduler};
 
 /// The [`Clock`] effects sleep on and read time from; value `Arc<dyn Clock>`, default [`LiveClock`].
@@ -24,6 +25,10 @@ pub const MAX_OPS_BEFORE_YIELD: &str = "effect/MaxOpsBeforeYield";
 /// [`Concurrency::Unbounded`].
 pub const CURRENT_CONCURRENCY: &str = "effect/CurrentConcurrency";
 
+/// The [`Random`] generator effects draw numbers from; value `Arc<dyn Random>`, default
+/// [`LiveRandom`].
+pub const RANDOM: &str = "effect/Random";
+
 /// Steps a fiber runs before yielding when the context does not say otherwise.
 pub const DEFAULT_MAX_OPS_BEFORE_YIELD: usize = 2048;
 
@@ -33,6 +38,14 @@ pub fn clock(context: &RawContext) -> Arc<dyn Clock> {
     context
         .get_as::<Arc<dyn Clock>>(CLOCK)
         .map_or_else(|| Arc::new(LiveClock) as Arc<dyn Clock>, |clock| Arc::clone(&clock))
+}
+
+/// The random generator in `context`.
+#[must_use]
+pub fn random(context: &RawContext) -> Arc<dyn Random> {
+    context
+        .get_as::<Arc<dyn Random>>(RANDOM)
+        .map_or_else(|| Arc::new(LiveRandom) as Arc<dyn Random>, |random| Arc::clone(&random))
 }
 
 /// The scheduler in `context`.

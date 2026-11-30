@@ -2,5 +2,5 @@
 
 pub use crate::{
     Cause, Concurrency, Context, Defect, Done, Effect, Exit, Fiber, Has, Layer, ManagedRuntime,
-    NoRequirements, Reference, RunError, Scope, ScopedEffect, Service, Single,
+    NoRequirements, Reference, RunError, Schedule, Scope, ScopedEffect, Service, Single,
 };
