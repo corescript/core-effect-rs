@@ -1,21 +1,52 @@
-# Knope owns the workspace's version, changelog, and GitHub releases. Change files in `.changeset/`
+# Knope owns each crate's version, changelog, and GitHub release. Change files in `.changeset/`
 # are the only source of version bumps: Scoped Commits subjects are not Conventional Commits.
+#
+# Every crate is its own package, released independently and tagged `<crate>/v<version>`. Each
+# package versions its crate's Cargo.toml, its `[workspace.dependencies]` entry in the root
+# Cargo.toml (when sibling crates depend on it), and its Cargo.lock entry, so `--locked` holds
+# after every release. consumer/Cargo.toml is not a versioned file: Knope 0.24 loses all but one
+# package's edit when several packages version the same file by regex, so the prepare-release
+# workflow runs `mise run consumer:versions` after `PrepareRelease` instead.
 
-[package]
+[packages.effect_rt]
 versioned_files = [
-    # Updates `[workspace.package].version` (anchored to column 0 so external deps never match).
-    { path = "Cargo.toml", regex = '(?m)^version = "(?<version>[^"]+)"' },
-    # Updates internal `effect_*` entries in `[workspace.dependencies]`.
-    { path = "Cargo.toml", regex = 'effect_[a-z_]+ = \{ version = "(?<version>[^"]+)"' },
-    # Knope updates each workspace crate's entry in Cargo.lock so `--locked` holds.
+    "crates/effect_rt/Cargo.toml",
+    { path = "Cargo.toml", dependency = "effect_rt" },
     { path = "Cargo.lock", dependency = "effect_rt" },
-    { path = "Cargo.lock", dependency = "effect_macros" },
-    { path = "Cargo.lock", dependency = "effect_std" },
-    { path = "Cargo.lock", dependency = "effect_testing" },
-    # The consumer depends on the directories `cargo package` unpacks, which carry the version.
-    { path = "consumer/Cargo.toml", regex = 'target/crate/package/effect_[a-z_]+-(?<version>[^"]+)' },
 ]
-changelog = "CHANGELOG.md"
+changelog = "crates/effect_rt/CHANGELOG.md"
+
+[packages.effect_macros]
+versioned_files = [
+    "crates/effect_macros/Cargo.toml",
+    { path = "Cargo.toml", dependency = "effect_macros" },
+    { path = "Cargo.lock", dependency = "effect_macros" },
+]
+changelog = "crates/effect_macros/CHANGELOG.md"
+
+[packages.effect_std]
+versioned_files = [
+    "crates/effect_std/Cargo.toml",
+    { path = "Cargo.toml", dependency = "effect_std" },
+    { path = "Cargo.lock", dependency = "effect_std" },
+]
+changelog = "crates/effect_std/CHANGELOG.md"
+
+[packages.effect_testing]
+versioned_files = [
+    "crates/effect_testing/Cargo.toml",
+    { path = "Cargo.toml", dependency = "effect_testing" },
+    { path = "Cargo.lock", dependency = "effect_testing" },
+]
+changelog = "crates/effect_testing/CHANGELOG.md"
+
+# The facade crate: no sibling depends on it, so it has no `[workspace.dependencies]` entry.
+[packages.core_effect]
+versioned_files = [
+    "crates/core_effect/Cargo.toml",
+    { path = "Cargo.lock", dependency = "core_effect" },
+]
+changelog = "crates/core_effect/CHANGELOG.md"
 
 [changes]
 ignore_conventional_commits = true
@@ -32,7 +63,9 @@ owner = "corescript"
 repo = "core-effect-rs"
 
 # `.github/workflows/prepare-release.yml` runs this on every push to `main`: it keeps one release
-# pull request open from the `release` branch, showing the next version and its changelog entry.
+# pull request open from the `release` branch, showing each crate's next version and changelog
+# entry in its diff. Knope's `$version` and `$changelog` variables exist only for a single
+# `[package]`, so the subject and body name no version.
 [[workflows]]
 name = "prepare-release"
 
@@ -45,7 +78,15 @@ type = "PrepareRelease"
 
 [[workflows.steps]]
 type = "Command"
-command = "git commit -m \"release: prepare $version\""
+command = "mise run consumer:versions"
+
+[[workflows.steps]]
+type = "Command"
+command = "git add consumer/Cargo.toml"
+
+[[workflows.steps]]
+type = "Command"
+command = "git commit -m \"release: prepare crate releases\""
 
 [[workflows.steps]]
 type = "Command"
@@ -56,10 +97,10 @@ type = "CreatePullRequest"
 base = "main"
 
 [workflows.steps.title]
-template = "release: prepare $version"
+template = "release: prepare crate releases"
 
 [workflows.steps.body]
-template = "Merging this pull request releases core-effect-rs $version: it reruns `mise run check` on the merged commit, publishes the workspace crates (`effect_rt`, `effect_macros`, `effect_std`, `effect_testing`) to crates.io (once trusted publishing is configured), tags `v$version`, and publishes the GitHub release with these notes.\n\n$changelog"
+template = "Merging this pull request releases every crate whose version this pull request raises: it reruns `mise run check` on the merged commit, publishes those crates to crates.io in dependency order (`effect_rt`, `effect_macros`, `effect_std`, `effect_testing`, `core_effect`; once trusted publishing is configured), tags each one `<crate>/v<version>`, and publishes a GitHub release per crate with its changelog entry as the notes. Each crate's `CHANGELOG.md` in the diff shows what it releases."
 
 # `.github/workflows/release.yml` runs this when the release pull request merges, after the gate
 # has passed and the crates are on crates.io.

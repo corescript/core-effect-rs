@@ -1,8 +1,9 @@
 # Merging Knope's release pull request is the explicit release authorization the process
-# requires. This workflow runs the gate on the merged commit, publishes the crate to crates.io
-# with trusted publishing, then runs `knope release`, which tags `v<version>` and publishes the
-# GitHub release with the changelog entry as its notes. A crates.io version can never be replaced,
-# so it goes after the gate and before the tag: a failure stops before anything announces it.
+# requires. This workflow runs the gate on the merged commit, publishes to crates.io with trusted
+# publishing every crate whose version is not yet there, then runs `knope release`, which tags
+# each released crate `<crate>/v<version>` and publishes a GitHub release per crate with its
+# changelog entry as the notes. A crates.io version can never be replaced, so it goes after the
+# gate and before the tags: a failure stops before anything announces it.
 
 name: Release
 

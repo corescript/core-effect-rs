@@ -1,0 +1,18 @@
+error[E0277]: the trait bound `NoRequirements: Has<Store>` is not satisfied
+  --> tests/macros/ui/run_without_service.rs:13:13
+   |
+13 |     let _ = load().run_sync();
+   |             ^^^^^^ the trait `Has<Store>` is not implemented for `NoRequirements`
+   |
+help: the trait `Has<S>` is implemented for `Single<S>`
+  --> src/requirements.rs
+   |
+   | impl<S: Service> Has<S> for Single<S> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `load`
+  --> tests/macros/ui/run_without_service.rs:6:1
+   |
+ 6 | #[effect_fn(requires(Store))]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `load`
+ 7 | fn load() -> Effect<u8, std::convert::Infallible, R> {
+   = note: this error originates in the attribute macro `effect_fn` (in Nightly builds, run with -Z macro-backtrace for more info)

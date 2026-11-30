@@ -1,0 +1,20 @@
+error[E0277]: the trait bound `__EffectMergedEnvironment: effect_std::Has<Logger>` is not satisfied
+  --> tests/macros/ui/merge_layers_missing_service.rs:17:13
+   |
+17 |     let _ = load().provide(merge_layers!(Store::layer(Store))).run_sync();
+   |             ^^^^^^ unsatisfied trait bound
+   |
+help: the trait `Has<Logger>` is not implemented for `__EffectMergedEnvironment`
+      but trait `Has<Store>` is implemented for it
+  --> tests/macros/ui/merge_layers_missing_service.rs:17:28
+   |
+17 |     let _ = load().provide(merge_layers!(Store::layer(Store))).run_sync();
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Store`, found `Logger`
+note: required by a bound in `load`
+  --> tests/macros/ui/merge_layers_missing_service.rs:9:1
+   |
+ 9 | #[effect_fn(requires(Store, Logger))]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `load`
+10 | fn load() -> Effect<u8, std::convert::Infallible, R> {
+   = note: this error originates in the macro `$crate::__private::merge_layers` which comes from the expansion of the attribute macro `effect_fn` (in Nightly builds, run with -Z macro-backtrace for more info)

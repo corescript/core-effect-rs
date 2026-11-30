@@ -95,6 +95,10 @@ description = "Build the rustdoc docs.rs will publish for every workspace crate;
 env = { RUSTDOCFLAGS = "-D warnings" }
 run = "cargo doc --workspace --locked --no-deps"
 
+[tasks.bench]
+description = "Measure 1,000,000-step trampoline throughput against a plain Tokio task"
+run = "cargo bench --locked -p effect_std --bench trampoline"
+
 [tasks.package]
 description = "Build every workspace .crate into target/crate/package/, unpack each there, and verify it compiles"
 # The verification build compiles the unpacked copies with the same unit hashes as the working
@@ -102,17 +106,49 @@ description = "Build every workspace .crate into target/crate/package/, unpack e
 # libraries mid-run and forces rebuilds. Its own target and build directories avoid both, and
 # pinning the build directory keeps the unpacked copies where consumer/Cargo.toml expects them.
 env = { CARGO_TARGET_DIR = "{{config_root}}/target/crate", CARGO_BUILD_BUILD_DIR = "{{config_root}}/target/crate" }
+# Verifying a crate that depends on a sibling resolves the sibling from a local registry Cargo
+# builds under target/crate/package/tmp-registry. Cargo treats a registry version as immutable: it
+# never re-extracts one into $CARGO_HOME/registry/src/-<hash>/ and never rebuilds one it has
+# built. A crate keeps its version between releases, so without removing both first the
+# verification would build an earlier run's copy of the sibling instead of the current sources.
+# Bash, which Windows runners also provide, runs the script.
 # `--allow-dirty` lets the gate package uncommitted work. The release workflow's `cargo publish`
 # runs on a clean checkout without it.
-run = "cargo package --workspace --locked --allow-dirty"
+shell = "bash -c"
+run = '''
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+packages=""
+for dir in crates/*/; do
+    name="$(basename "$dir")"
+    rm -rf "$cargo_home"/registry/src/-*/"$name"-*
+    packages="$packages --package $name"
+done
+cargo clean --quiet $packages
+cargo package --workspace --locked --allow-dirty
+'''
 
 [tasks.consumer]
-description = "Lint and test consumer/, a downstream crate, against the packaged workspace crates"
+description = "Lint and test consumer/, a downstream crate, against the packaged workspace crates, with and without the facade's `testing` feature"
 depends = ["package"]
 run = [
     "cargo clippy --manifest-path consumer/Cargo.toml --target-dir target/consumer --all-targets --quiet -- -D warnings",
+    "cargo clippy --manifest-path consumer/Cargo.toml --target-dir target/consumer --all-targets --features testing --quiet -- -D warnings",
     "cargo test --manifest-path consumer/Cargo.toml --target-dir target/consumer",
+    "cargo test --manifest-path consumer/Cargo.toml --target-dir target/consumer --features testing",
 ]
+
+[tasks."consumer:versions"]
+description = "Point consumer/Cargo.toml's packaged-crate paths at each crate's current version; Knope's prepare-release workflow runs this"
+# Knope cannot version consumer/Cargo.toml itself (see knope.toml). `-i.bak` works with both GNU
+# and BSD sed.
+run = '''
+for manifest in crates/*/Cargo.toml; do
+    name="$(basename "$(dirname "$manifest")")"
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest")"
+    sed -i.bak "s#target/crate/package/$name-[^\"]*\"#target/crate/package/$name-$version\"#" consumer/Cargo.toml
+done
+rm -f consumer/Cargo.toml.bak
+'''
 
 [tasks."publish:dry-run"]
 description = "Rehearse the workspace upload against crates.io without credentials: metadata, dependency sources, the index"
@@ -121,7 +157,29 @@ depends = ["package"]
 run = "cargo publish --workspace --dry-run --locked --allow-dirty --no-verify"
 
 [tasks.publish]
-description = "Publish every workspace crate in dependency order with CARGO_REGISTRY_TOKEN; the release workflow runs this"
-# `--filter` hands Cargo its token alone and validates only that item, so another component's
-# required items in a merged .env.schema never block a publish.
-run = "varlock run --filter CARGO_REGISTRY_TOKEN -- cargo publish --workspace --locked"
+description = "Publish, in dependency order, every workspace crate whose version is not yet on crates.io, with CARGO_REGISTRY_TOKEN; the release workflow runs this"
+# Each crate releases independently, so a release usually raises only some versions. Crates whose
+# current version is already in the crates.io index are excluded; `cargo publish --workspace`
+# orders the rest by dependency (`effect_rt`, `effect_macros`, `effect_std`, `effect_testing`,
+# `core_effect`). `--filter` hands Cargo its token alone and validates only that item, so another
+# component's required items in a merged .env.schema never block a publish.
+run = '''
+excluded=""
+pending=0
+for manifest in crates/*/Cargo.toml; do
+    name="$(basename "$(dirname "$manifest")")"
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest")"
+    index="https://index.crates.io/$(printf %s "$name" | cut -c1-2)/$(printf %s "$name" | cut -c3-4)/$name"
+    if curl -fsS "$index" 2>/dev/null | grep -q "\"vers\":\"$version\""; then
+        echo "$name $version is already on crates.io; not publishing it"
+        excluded="$excluded --exclude $name"
+    else
+        pending=$((pending + 1))
+    fi
+done
+if [ "$pending" -eq 0 ]; then
+    echo "Every workspace crate's version is already on crates.io; nothing to publish"
+    exit 0
+fi
+varlock run --filter CARGO_REGISTRY_TOKEN -- cargo publish --workspace --locked $excluded
+'''

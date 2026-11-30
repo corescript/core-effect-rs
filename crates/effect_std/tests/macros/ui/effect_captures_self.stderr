@@ -1,0 +1,5 @@
+error: an effect body cannot capture `self`: bind what it needs to a local first, such as `let store = self.store.clone();`
+ --> tests/macros/ui/effect_captures_self.rs:9:22
+  |
+9 |         effect! { Ok(self.start + 1) }
+  |                      ^^^^

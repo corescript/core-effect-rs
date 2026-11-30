@@ -22,7 +22,7 @@ Companion repositories (`corescript/core-effect-swift` and `corescript/core-effe
 
 ## Minimum viable product
 
-The minimum viable product is the initial Effect 4 core workspace—`effect_rt`, `effect_macros`, `effect_std`, and `effect_testing`—achieving behavioral parity with `effect@4.1.7` core (matching `corescript/core-effect-swift`'s Proposal 0001 scope):
+The minimum viable product is the initial Effect 4 core workspace—`effect_rt`, `effect_macros`, `effect_std`, and `effect_testing`, distributed together through the `core_effect` facade crate—achieving behavioral parity with `effect@4.1.7` core (matching `corescript/core-effect-swift`'s Proposal 0001 scope):
 
 - Low-level type-erased Tokio-first fiber runtime (`effect_rt`) with stack-safe pure trampoline execution, `tokio::task_local!` fiber context propagation, interruption masks, structured supervision, scopes, and memoized layers.
 - Safe, typed `effect_std` API covering `Effect<A, E, R>`, `ScopedEffect<A, E, R>`, `Cause<E>`, `Exit<A, E>`, `Fiber<A, E>`, `Scope`, `Context` (`Service` and `Reference`), `Layer<Out, E, In>`, `ManagedRuntime`, `Clock`, `Scheduler`, `Random`, `Logger`, `Schedule`, and concurrency primitives (`Ref`, `SynchronizedRef`, `Deferred`, `Queue`, `PubSub`, `Semaphore`, `Latch`, `FiberSet`, `FiberMap`, `FiberHandle`).
@@ -37,7 +37,7 @@ This foundation satisfies the `effect-rust` capability needed to migrate the Rus
 - **Separate the engine from the surface** — Low-level erased execution machinery lives in `effect_rt`; high-level typed crates (`effect_std` and future `effect_*` crates) forbid `unsafe` code and wrap `effect_rt` without duplicating scheduling, interruption, or scoping logic. This mirrors `core`/`std` in Rust and keeps the door open if a future compiler or dynamic host ever targets `effect_rt` directly.
 - **Make invalid programs uncompilable** — Running an effect with unsatisfied service requirements, providing incomplete layers, or yielding a scoped effect outside a scope must fail at compile time rather than panic or return a runtime missing-service error.
 - **Tokio-first, never Tokio-leaking** — Build directly on Tokio's tasks, task-locals, and cancellation primitives for real-world performance and ecosystem interop, while ensuring Effect's interruption masks, uninterruptible finalizers, and `TestClock` virtual time are never silently bypassed.
-- **Narrow, composable `effect_*` crates** — Keep `core-effect-rs` as the umbrella workspace and publish focused `effect_*` crates (`effect_rt`, `effect_std`, `effect_macros`, `effect_testing`, and future `effect_schema`, `effect_stream`, `effect_cli`, `effect_http`) so downstream packages pay only for what they use.
+- **Narrow, composable `effect_*` crates** — Keep `core-effect-rs` as the umbrella workspace and publish focused, independently versioned `effect_*` crates (`effect_rt`, `effect_std`, `effect_macros`, `effect_testing`, and future `effect_schema`, `effect_stream`, `effect_cli`, `effect_http`) so downstream packages pay only for what they use, while applications depend on the single `core_effect` facade and import `core_effect::prelude::*`.
 
 ## Beyond the minimum
 
@@ -54,6 +54,7 @@ This foundation satisfies the `effect-rust` capability needed to migrate the Rus
 
 ## Revision history
 
-| Date       | Change                                                                       | Related proposal |
-| ---------- | ---------------------------------------------------------------------------- | ---------------- |
-| 2026-11-30 | Created this vision for the `core-effect-rs` multi-crate workspace baseline. | N/A              |
+| Date       | Change                                                                           | Related proposal |
+| ---------- | -------------------------------------------------------------------------------- | ---------------- |
+| 2026-11-30 | Created this vision for the `core-effect-rs` multi-crate workspace baseline.     | N/A              |
+| 2026-11-30 | Distributed the independently versioned crates through the `core_effect` facade. | proposal.0001    |

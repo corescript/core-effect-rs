@@ -1,9 +1,11 @@
 # The core-effect workspace: low-level runtime (`effect_rt`), authoring and requirement macros
-# (`effect_macros`), safe idiomatic typed Effect API (`effect_std`), and deterministic testing
-# utilities (`effect_testing`). One lint policy, one version floor, one release train.
+# (`effect_macros`), safe idiomatic typed Effect API (`effect_std`), deterministic testing
+# utilities (`effect_testing`), and the `core_effect` facade crate that re-exports them. One lint
+# policy and one version floor; each crate carries and releases its own version.
 [workspace]
 resolver = "3"
 members = [
+    "crates/core_effect",
     "crates/effect_macros",
     "crates/effect_rt",
     "crates/effect_std",
@@ -11,10 +13,6 @@ members = [
 ]
 
 [workspace.package]
-# Knope owns this version (along with each crate's Cargo.toml, [workspace.dependencies],
-# Cargo.lock, and consumer/Cargo.toml): change files in `.changeset/` bump it in the release pull
-# request. Do not edit it by hand.
-version = "0.0.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/corescript/core-effect-rs"
@@ -22,9 +20,24 @@ repository = "https://github.com/corescript/core-effect-rs"
 # that is the only one the gate builds with; lowering it is a promise that needs its own CI job.
 rust-version = "1.100"
 
+# Each internal entry's `version` is owned by that crate's Knope package (knope.toml), together
+# with the crate's own Cargo.toml and Cargo.lock. Do not edit them by hand.
 [workspace.dependencies]
+effect_macros = { version = "0.0.0", path = "crates/effect_macros" }
 effect_rt = { version = "0.0.0", path = "crates/effect_rt" }
 effect_std = { version = "0.0.0", path = "crates/effect_std" }
+effect_testing = { version = "0.0.0", path = "crates/effect_testing" }
+# Finds the name under which the crate being compiled depends on `effect_std` or `core_effect`, so
+# attribute macros generate paths that resolve whichever of the two a user depends on.
+proc-macro-crate = "3"
+# The proc-macro toolchain `effect_macros` parses and generates Rust with.
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "3", default-features = false }
+# The one async runtime the workspace builds on. Each crate enables only the features it uses.
+tokio = { version = "1.38", default-features = false }
+# Compile-fail tests: the requirement checks are compile errors, so their tests are too.
+trybuild = "1"
 
 # Lint levels are part of the gate: Clippy and rustdoc run with `-D warnings`, so every `warn`
 # here fails `mise run check`. Silence one on the item with `#[expect(..., reason = "...")]`.

@@ -1,26 +1,39 @@
-//! Deterministic testing utilities for [`effect_std`].
+//! Deterministic testing for `effect_std`: virtual time, quiescence-aware scheduling, and
+//! captured logs.
 //!
-//! `effect_testing` will provide `TestClock`, `TestExecutor`, `TestRandom`, `TestLogger`, and test
-//! runner helpers once `proposals/0001-rust-effect-projection.md` is approved for implementation.
+//! [`run_effect_test`] runs an effect on a single-threaded test runtime. Its fibers run on a
+//! [`TestExecutor`], which knows when every fiber has finished or parked; time comes from a
+//! [`TestClock`], which moves only when the test moves it; random draws come from a seeded
+//! [`TestRandom`]; and log entries go to a [`TestLogger`].
+//!
+//! ```
+//! use std::convert::Infallible;
+//! use std::time::Duration;
+//!
+//! use effect_std::Effect;
+//! use effect_testing::{TestClock, run_effect_test};
+//!
+//! let program = Effect::<(), Infallible>::sleep(Duration::from_secs(3600))
+//!     .as_value("woke")
+//!     .fork_child::<Infallible>()
+//!     .flat_map(|fiber| TestClock::adjust(Duration::from_secs(3600)).zip_right(fiber.join()));
+//!
+//! // An hour of virtual time passes at once.
+//! assert_eq!(run_effect_test(program), "woke");
+//! ```
 
 #![forbid(unsafe_code)]
 
-/// Returns the version of the tested [`effect_std`] runtime.
-///
-/// ```
-/// assert!(!effect_testing::tested_runtime_version().is_empty());
-/// ```
-#[must_use]
-pub const fn tested_runtime_version() -> &'static str {
-    effect_std::runtime_version()
-}
+mod activity;
+mod clock;
+mod executor;
+mod logger;
+mod random;
+mod run;
 
-#[cfg(test)]
-mod tests {
-    use super::tested_runtime_version;
-
-    #[test]
-    fn tested_runtime_version_matches_package() {
-        assert_eq!(tested_runtime_version(), env!("CARGO_PKG_VERSION"));
-    }
-}
+pub use clock::TestClock;
+pub use effect_macros::effect_test;
+pub use executor::TestExecutor;
+pub use logger::TestLogger;
+pub use random::TestRandom;
+pub use run::{run_effect_test, run_effect_test_exit};

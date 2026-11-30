@@ -1,6 +1,6 @@
 [package]
 name = "effect_std"
-version.workspace = true
+version = "0.0.0"
 edition.workspace = true
 include = ["/src/**/*.rs", "/README.md"]
 license.workspace = true
@@ -10,7 +10,19 @@ rust-version.workspace = true
 description = "Safe, idiomatic Rust projection of Effect 4 built on effect_rt"
 
 [dependencies]
+# The authoring and requirement macros this crate re-exports and its macro wrappers call.
+effect_macros.workspace = true
 effect_rt.workspace = true
+# `sync` provides the one-shot channel behind `Effect::async_callback`.
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+trybuild.workspace = true
+
+[[bench]]
+name = "trampoline"
+harness = false
 
 [lints]
 workspace = true

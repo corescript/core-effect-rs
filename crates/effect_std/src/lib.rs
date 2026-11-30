@@ -1,31 +1,113 @@
-//! Safe, idiomatic, strongly typed Rust projection of Effect 4.
+//! Safe, idiomatic, strongly typed Rust projection of [Effect](https://effect.website) 4.
 //!
-//! `effect_std` is a zero-duplication typed layer over [`effect_rt`]. All public APIs in this
-//! crate forbid `unsafe` code.
+//! An [`Effect<A, E, R>`](Effect) describes a computation that succeeds with an `A`, fails with
+//! an `E`, and requires the environment `R`; `rustc` checks all three. Effects are lazy and run
+//! on fibers of the [`effect_rt`] runtime, which owns every execution semantic: interruption,
+//! supervision, finalizers, and scheduling. This crate adds only types.
 //!
-//! The initial set of Effect types is being designed in `proposals/0001-rust-effect-projection.md`.
+//! ```
+//! use std::sync::Arc;
+//! use effect_std::prelude::*;
+//!
+//! struct Greeter {
+//!     greeting: &'static str,
+//! }
+//! impl Service for Greeter {
+//!     const ID: &'static str = "example/Greeter";
+//! }
+//!
+//! fn greet<R: Has<Greeter>>(name: &'static str) -> Effect<String, std::convert::Infallible, R> {
+//!     Effect::generator(move |y| async move {
+//!         let greeter: Arc<Greeter> = y.service::<Greeter>().await;
+//!         Ok(format!("{}, {name}", greeter.greeting))
+//!     })
+//! }
+//!
+//! # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+//! let program = greet("Ada").provide_service(Greeter { greeting: "Hello" });
+//! assert_eq!(program.run().await.ok().as_deref(), Some("Hello, Ada"));
+//! # });
+//! ```
+//!
+//! Macros write the plumbing: [`effect!`] and [`#[effect_fn]`](effect_fn) build effects from
+//! sequential code that runs effects with [`yield_!`], [`#[service]`](service) declares a service,
+//! and [`#[environment]`](environment), [`merge_layers!`], [`provide_service!`], and
+//! [`provide!`] combine and provide layers.
+//!
+//! ```
+//! use effect_std::prelude::*;
+//!
+//! #[service("example/Greeter")]
+//! struct Greeter {
+//!     greeting: &'static str,
+//! }
+//!
+//! #[effect_fn("greet", requires(Greeter))]
+//! fn greet(name: &'static str) -> Effect<String, std::convert::Infallible, R> {
+//!     let greeter = yield_!(Greeter);
+//!     Ok(format!("{}, {name}", greeter.greeting))
+//! }
+//!
+//! let program = greet("Ada").provide(Greeter::layer(Greeter { greeting: "Hello" }));
+//! assert_eq!(program.run_sync().ok().as_deref(), Some("Hello, Ada"));
+//! ```
+//!
+//! All public APIs in this crate forbid `unsafe` code.
 
 #![forbid(unsafe_code)]
 
-/// Re-export of the underlying low-level runtime crate for boundary interop.
+#[doc(hidden)]
+pub mod __private;
+mod cause;
+mod context;
+mod convert;
+mod effect;
+mod exit;
+mod fiber;
+mod generator;
+mod layer;
+mod macros;
+mod managed_runtime;
+mod observability;
+pub mod prelude;
+mod primitives;
+mod random;
+pub mod references;
+mod requirements;
+mod schedule;
+mod scope;
+mod scoped;
+mod supervision;
+
+pub use cause::{Cause, CauseAnnotations, Done, Reason};
+pub use context::{Context, Reference};
+pub use effect::{Effect, Restore, Resume, RunError, TimeoutError};
+pub use effect_macros::{effect_fn, environment, service};
+pub use effect_rt::MemoMap;
+pub use effect_rt::{
+    Concurrency, Defect, FiberId, ForkInterruptibility, ForkOptions, QueueStrategy,
+    TypeMismatchDefect,
+};
+pub use exit::Exit;
+pub use fiber::{Fiber, InterruptHandle, SharedFiber};
+pub use generator::{YieldEffect, Yielder};
+pub use layer::Layer;
+pub use managed_runtime::ManagedRuntime;
+pub use observability::{
+    LogEntry, LogLevel, LogMessage, LogSpan, Logger, NoopTracer, StderrLogger, TraceSpan, Tracer,
+};
+pub use primitives::{
+    Deferred, Dequeue, Enqueue, Latch, PartitionedSemaphore, PubSub, Queue, QueueError, Ref,
+    Semaphore, Subscription, SynchronizedRef,
+};
+pub use requirements::{Has, NoRequirements, Service, ServiceWitness, Single};
+pub use schedule::{
+    Cron, CronField, CronParseError, Schedule, ScheduleDecision, ScheduleDriver, ScheduleMetadata,
+    ScheduleStep,
+};
+pub use scope::{CloseableScope, ExecutionStrategy, Scope};
+pub use scoped::{ScopedEffect, ScopedYielder};
+pub use supervision::{FiberHandle, FiberMap, FiberSet};
+
+/// The low-level runtime this crate projects, for interop with erased effects.
 pub use effect_rt as runtime;
-
-/// Returns the version of the underlying [`effect_rt`] runtime crate.
-///
-/// ```
-/// assert!(!effect_std::runtime_version().is_empty());
-/// ```
-#[must_use]
-pub const fn runtime_version() -> &'static str {
-    effect_rt::version()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::runtime_version;
-
-    #[test]
-    fn runtime_version_matches_package() {
-        assert_eq!(runtime_version(), env!("CARGO_PKG_VERSION"));
-    }
-}

@@ -16,6 +16,8 @@ macros
 std
 # Deterministic test clock, executor, and test helpers (`crates/effect_testing`).
 testing
+# The facade crate re-exporting the others behind one dependency and `prelude` (`crates/core_effect`).
+facade
 # consumer/, the downstream crate that tests the packaged workspace crates.
 consumer
 # What crates.io receives: Cargo.toml metadata, `include`, READMEs, and license.

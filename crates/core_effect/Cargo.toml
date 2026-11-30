@@ -1,0 +1,27 @@
+[package]
+name = "core_effect"
+version = "0.0.0"
+edition.workspace = true
+include = ["/src/**/*.rs", "/README.md"]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Facade crate for CoreEffect: Effect 4 for Tokio-first Rust behind one dependency and one prelude"
+
+[features]
+# Re-exports `effect_testing` as `core_effect::testing`. Enable it only in dev-dependencies so test
+# utilities never enter production binaries.
+testing = ["dep:effect_testing"]
+
+[dependencies]
+effect_macros.workspace = true
+effect_rt.workspace = true
+effect_std.workspace = true
+effect_testing = { workspace = true, optional = true }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

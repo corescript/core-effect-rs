@@ -1,0 +1,26 @@
+error[E0277]: the trait bound `__EffectProvided<_>: Has<Analytics>` is not satisfied
+  --> tests/macros/ui/provide_service_unlisted.rs:21:61
+   |
+21 |     let needs_logger = provide_service!(Store => Store, in: checkout(), remaining: [Logger]);
+   |                                                             ^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `Has<Analytics>` is not implemented for `__EffectProvided<_>`
+  --> tests/macros/ui/provide_service_unlisted.rs:21:24
+   |
+21 |     let needs_logger = provide_service!(Store => Store, in: checkout(), remaining: [Logger]);
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: `__EffectProvided<__Rest>` implements trait `Has<S>`
+  --> tests/macros/ui/provide_service_unlisted.rs:21:24
+   |
+21 |     let needs_logger = provide_service!(Store => Store, in: checkout(), remaining: [Logger]);
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                        |
+   |                        `Has<Logger>`
+   |                        `Has<Store>`
+note: required by a bound in `checkout`
+  --> tests/macros/ui/provide_service_unlisted.rs:12:1
+   |
+12 | #[effect_fn(requires(Store, Logger, Analytics))]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `checkout`
+13 | fn checkout() -> Effect<u8, std::convert::Infallible, R> {
+   = note: this error originates in the macro `$crate::__private::provide_service` which comes from the expansion of the attribute macro `effect_fn` (in Nightly builds, run with -Z macro-backtrace for more info)

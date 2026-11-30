@@ -1,6 +1,6 @@
 [package]
 name = "effect_rt"
-version.workspace = true
+version = "0.0.0"
 edition.workspace = true
 include = ["/src/**/*.rs", "/README.md"]
 license.workspace = true
@@ -8,6 +8,14 @@ readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
 description = "Low-level, type-erased Tokio-first fiber runtime for CoreEffect"
+
+[dependencies]
+# `rt` spawns fiber tasks and provides task-locals and `yield_now`; `sync` provides the `Notify`
+# behind interruption and completion; `time` backs the live clock; `macros` provides `select!`.
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true
