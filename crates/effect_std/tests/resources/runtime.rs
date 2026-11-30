@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use effect_std::{Concurrency, Effect, Layer, ManagedRuntime, RunError, Service, Single};
 
-use crate::support::{Log, entries, record};
+use crate::support::{Gate, Log, entries, record};
 
 #[derive(Clone)]
 struct Counter {
@@ -69,5 +69,40 @@ async fn a_layer_that_fails_to_build_fails_every_run_with_its_cause() {
         assert!(
             matches!(result, Err(RunError::Layer(cause)) if cause.find_error_option() == Some(&"no counter"))
         );
+    }
+}
+
+#[tokio::test]
+async fn disposing_during_the_first_build_waits_for_it_and_releases_what_it_built() {
+    let (log, gate) = (Log::default(), Gate::new());
+    let (acquire_log, release_log) = (log.clone(), log.clone());
+    let layer: Layer<Single<Counter>> = Layer::scoped(Effect::acquire_release(
+        gate.wait().zip_right(record(&acquire_log, "acquired")).as_value(Counter { id: 1 }),
+        move |_, _| record(&release_log, "released"),
+    ));
+    let runtime = ManagedRuntime::make(layer);
+    let running = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { drop(runtime.run(counter_id()).await) }
+    });
+    settle().await;
+    let disposing = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { runtime.dispose().await }
+    });
+    settle().await;
+    assert!(!disposing.is_finished(), "dispose waits for the build in flight");
+
+    gate.open();
+    assert!(disposing.await.is_ok());
+    assert_eq!(entries(&log), vec!["acquired", "released"]);
+    assert!(running.await.is_ok());
+    assert!(matches!(runtime.run(counter_id()).await, Err(RunError::Layer(_))));
+}
+
+/// Lets every task on this current-thread runtime run until it waits.
+async fn settle() {
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
     }
 }

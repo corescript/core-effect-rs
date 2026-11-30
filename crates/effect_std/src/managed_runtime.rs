@@ -71,7 +71,7 @@ where
 
     async fn services(&self) -> Built {
         if self.shared.disposed.load(Ordering::Acquire) {
-            return Err(RawCause::die(Defect::new("the runtime was disposed")));
+            return Err(disposed());
         }
         let built = self.shared.built.get_or_init(|| async {
             built(effect_rt::run(self.build_effect(), RawContext::empty()).await)
@@ -81,7 +81,7 @@ where
 
     fn services_sync(&self) -> Built {
         if self.shared.disposed.load(Ordering::Acquire) {
-            return Err(RawCause::die(Defect::new("the runtime was disposed")));
+            return Err(disposed());
         }
         if let Some(built) = self.shared.built.get() {
             return built.clone();
@@ -178,8 +178,8 @@ where
         Ok(exit_from_raw(effect_rt::run_sync(effect.into_raw(), services)))
     }
 
-    /// Closes the runtime's scope, releasing the layer's resources in reverse order. Later runs
-    /// die.
+    /// Closes the runtime's scope, releasing the layer's resources in reverse order, after any
+    /// build in flight has finished. Later runs fail with [`RunError::Layer`].
     pub async fn dispose(&self) {
         // Finalizer failures have no caller to report to; the scope still runs every finalizer.
         drop(
@@ -193,13 +193,26 @@ where
 
     /// An effect that disposes the runtime, as [`ManagedRuntime::dispose`] does.
     #[must_use]
-    pub fn dispose_effect<E, R>(&self) -> Effect<(), E, R> {
-        let shared = Arc::clone(&self.shared);
-        Effect::from_raw_unchecked(RawEffect::suspend(move || {
-            shared.disposed.store(true, Ordering::Release);
-            shared.scope.close(RawExit::unit())
-        }))
+    pub fn dispose_effect<E: Send + Sync + 'static, R: 'static>(&self) -> Effect<(), E, R> {
+        let (waiting, closing) = (Arc::clone(&self.shared), Arc::clone(&self.shared));
+        let settled = Effect::from_future(move || {
+            let shared = Arc::clone(&waiting);
+            async move {
+                shared.disposed.store(true, Ordering::Release);
+                // A build in flight finishes first, so what it acquires lands in the scope this
+                // closes; without one, the cell records the disposal and no build starts.
+                shared.built.get_or_init(|| async { Err(disposed()) }).await;
+            }
+        });
+        let close = Effect::from_raw_unchecked(RawEffect::suspend(move || {
+            closing.scope.close(RawExit::unit())
+        }));
+        settled.zip_right(close).uninterruptible()
     }
+}
+
+fn disposed() -> RawCause {
+    RawCause::die(Defect::new("the runtime was disposed"))
 }
 
 fn built(exit: RawExit) -> Built {
