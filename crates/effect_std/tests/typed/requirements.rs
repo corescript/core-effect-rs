@@ -70,3 +70,30 @@ async fn built_in_references_have_effect_defaults() {
     let read: Effect<usize> = Effect::reference::<MaxOpsBeforeYield>();
     assert_eq!(read.run().await.ok(), Some(2048));
 }
+
+/// An environment proving it provides a greeter, as `#[environment]` generates.
+struct Greeted {
+    greeter: effect_std::ServiceWitness<Greeter>,
+}
+
+impl Has<Greeter> for Greeted {
+    fn witness(&self) -> effect_std::ServiceWitness<Greeter> {
+        self.greeter
+    }
+}
+
+#[tokio::test]
+async fn contramap_env_moves_a_concrete_effect_into_an_environment_that_proves_its_services() {
+    let concrete: Effect<String, Infallible, Single<Greeter>> = greet("Ada");
+    let lifted: Effect<String, Infallible, Greeted> =
+        concrete.contramap_env(|env: &Greeted| Single::from(env.witness()));
+
+    let greeter: effect_std::Layer<Single<Greeter>> =
+        effect_std::Layer::succeed(Greeter { greeting: "Welcome" });
+    let environment = effect_std::Layer::from_parts(
+        Greeted { greeter: greeter.witness() },
+        vec![greeter.into_raw()],
+    );
+    let program = lifted.provide(environment);
+    assert_eq!(program.run().await.ok().as_deref(), Some("Welcome, Ada"));
+}

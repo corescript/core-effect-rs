@@ -74,6 +74,12 @@ impl<S: Service> Has<S> for Single<S> {
     }
 }
 
+impl<S: Service> From<ServiceWitness<S>> for Single<S> {
+    fn from(witness: ServiceWitness<S>) -> Self {
+        Self(witness)
+    }
+}
+
 impl<S: Service> fmt::Debug for Single<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Single<{}>", S::ID)
