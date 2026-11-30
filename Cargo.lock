@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "core_effect"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "effect_macros",
  "effect_rt",
@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "effect_macros"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "effect_std",
  "effect_testing",
@@ -26,14 +26,14 @@ dependencies = [
 
 [[package]]
 name = "effect_rt"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "effect_std"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "effect_macros",
  "effect_rt",
@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "effect_testing"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "effect_macros",
  "effect_rt",
