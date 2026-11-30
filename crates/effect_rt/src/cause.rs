@@ -284,11 +284,18 @@ impl RawCause {
     /// what happened without sharing the failure values.
     #[must_use]
     pub fn erase_failures(&self) -> Self {
+        self.map_failures(|_| RawFailure::new(()))
+    }
+
+    /// A copy of the cause with every typed failure replaced by what `f` makes of it, such as a
+    /// deep copy that shares nothing with the original.
+    #[must_use]
+    pub fn map_failures(&self, f: impl Fn(&RawFailure) -> RawFailure) -> Self {
         let reasons = self
             .reasons
             .iter()
             .map(|reason| match reason {
-                RawReason::Fail(_) => RawReason::Fail(RawFailure::new(())),
+                RawReason::Fail(failure) => RawReason::Fail(f(failure)),
                 other => other.clone(),
             })
             .collect();

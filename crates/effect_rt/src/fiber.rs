@@ -26,6 +26,9 @@ pub fn current_fiber_id() -> Option<FiberId> {
     CURRENT_FIBER.try_with(|fiber| fiber.id).ok()
 }
 
+/// A callback run once when a fiber finishes.
+type Observer = Box<dyn FnOnce() + Send>;
+
 /// A flag set once, with waiters woken when it is.
 #[derive(Default)]
 struct Signal {
@@ -71,7 +74,8 @@ pub struct RawFiber {
     done: Signal,
     exit: Mutex<Option<RawExit>>,
     outcome: Mutex<Option<RawExit>>,
-    observers: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+    /// Observers to call on completion; `None` once they have been called.
+    observers: Mutex<Option<Vec<Observer>>>,
 }
 
 impl RawFiber {
@@ -86,8 +90,15 @@ impl RawFiber {
             done: Signal::default(),
             exit: Mutex::default(),
             outcome: Mutex::default(),
-            observers: Mutex::default(),
+            observers: Mutex::new(Some(Vec::new())),
         })
+    }
+
+    /// A fiber that never ran, already interrupted by `by`.
+    pub(crate) fn interrupted(by: Option<FiberId>) -> Arc<Self> {
+        let fiber = Self::new(RawContext::empty(), None);
+        fiber.complete(RawExit::interrupt(by));
+        fiber
     }
 
     /// The fiber's identifier.
@@ -208,23 +219,30 @@ impl RawFiber {
         if let Some(parent) = self.parent.as_ref().and_then(Weak::upgrade) {
             lock(&parent.children).remove(&self.id);
         }
-        self.done.raise();
-        let observers = std::mem::take(&mut *lock(&self.observers));
+        // Observers run before waiters wake, so they see the exit before a joiner takes it.
+        let observers = lock(&self.observers).take().unwrap_or_default();
         for observer in observers {
             observer();
         }
+        self.done.raise();
     }
 
-    /// Calls `observer` once the fiber has finished and its exit is available: immediately if it
-    /// already has.
-    pub(crate) fn on_done(&self, observer: Box<dyn FnOnce() + Send>) {
+    /// Calls `observer` once the fiber has finished, before any waiter can take its exit:
+    /// immediately if it already has.
+    pub(crate) fn on_done(&self, observer: Observer) {
         let mut observers = lock(&self.observers);
-        if self.is_done() {
-            drop(observers);
-            observer();
-        } else {
-            observers.push(observer);
+        match observers.as_mut() {
+            Some(pending) => pending.push(observer),
+            None => {
+                drop(observers);
+                observer();
+            }
         }
+    }
+
+    /// Calls `f` with the fiber's exit, if it has finished and no one has taken it.
+    pub(crate) fn peek_exit<T>(&self, f: impl FnOnce(Option<&RawExit>) -> T) -> T {
+        f(lock(&self.exit).as_ref())
     }
 }
 

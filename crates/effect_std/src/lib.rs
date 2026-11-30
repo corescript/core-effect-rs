@@ -47,6 +47,7 @@ pub mod references;
 mod requirements;
 mod scope;
 mod scoped;
+mod supervision;
 
 pub use cause::{Cause, CauseAnnotations, Done, Reason};
 pub use context::{Context, Reference};
@@ -63,6 +64,7 @@ pub use managed_runtime::ManagedRuntime;
 pub use requirements::{Has, NoRequirements, Service, ServiceWitness, Single};
 pub use scope::{CloseableScope, ExecutionStrategy, Scope};
 pub use scoped::{ScopedEffect, ScopedYielder};
+pub use supervision::{FiberHandle, FiberMap, FiberSet};
 
 /// The low-level runtime this crate projects, for interop with erased effects.
 pub use effect_rt as runtime;

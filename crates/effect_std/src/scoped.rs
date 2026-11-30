@@ -252,7 +252,8 @@ where
     }
 }
 
-fn typed_fiber<A: 'static, E: 'static>(raw: RawEffect) -> RawEffect {
+/// Types the `Arc<RawFiber>` that `raw` succeeds with as a [`Fiber<A, E>`].
+pub(crate) fn typed_fiber<A: 'static, E: 'static>(raw: RawEffect) -> RawEffect {
     raw.flat_map(typed(|fiber: Arc<RawFiber>| succeed_once(Fiber::<A, E>::from_raw(fiber))))
 }
 

@@ -39,6 +39,10 @@ impl<A, E> Fiber<A, E> {
     pub fn into_raw(self) -> Arc<RawFiber> {
         self.raw
     }
+
+    pub(crate) fn as_raw(&self) -> &Arc<RawFiber> {
+        &self.raw
+    }
 }
 
 impl<A, E> Fiber<A, E>
