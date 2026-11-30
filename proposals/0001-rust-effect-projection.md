@@ -12,7 +12,7 @@ supersedes: []
 
 ## Summary
 
-Design the initial Effect 4 core projection for Rust across four workspace crates (`effect_rt`, `effect_macros`, `effect_std`, `effect_testing`), pairing a low-level type-erased Tokio-first fiber runtime with a safe, statically typed `Effect<A, E, R>` API, authoring macros, and deterministic virtual-time testing pinned to `effect@4.1.7`.
+Design the initial Effect 4 core projection for Rust across five independently versioned crates (`effect_rt`, `effect_macros`, `effect_std`, `effect_testing`, and the `core_effect` facade crate with `prelude`), pairing a type-erased Tokio-first runtime with a safe typed `Effect<A, E, R>` API, authoring macros, and virtual-time testing pinned to `effect@4.1.7`.
 
 ## Motivation
 
@@ -29,17 +29,18 @@ Rust applications, CLIs, and libraries—including the `agent-cli` and `cargo-pa
 
 - **Pinned upstream specification:** `effect@4.1.7` (commit `ddc5b589c6cb1e77b9e0ea6deaf8b9279b2d7050` in `Effect-TS/effect`) defines the Effect 4 behavioral oracle: flattened `Cause` (flat list of `Fail` / `Die` / `Interrupt` reasons), unified `Context` (`Service` + `Reference` replacing v3's `Tag` + `FiberRef`), unified `Layer` (built-in scoped acquisition and shared `MemoMap` across nested `provide`), unified `Queue` (absorbing `Mailbox`, terminating via `Done` or typed failure), streamlined relative-duration `Schedule`, and `TestClock`.
 - **Companion projections:** `corescript/core-effect-swift` (CS-0001) and `corescript/core-effect-ts` (CS-0002) each separate a low-level runtime layer from a high-level human-authored layer over one shared engine. CoreScript is not planned to target Rust, so this repository governs its own proposals independently while retaining the same two-layer separation (mirroring Rust's own `core`/`std` boundary between low-level internals and safe ergonomic wrappers).
-- **crates.io namespace audit (2026-11-30):** `effect-runtime` is already published on crates.io (`v0.1.0` by an unrelated project). `effect_rt`, `effect_macros`, `effect_std`, `effect_testing`, `effect_raw`, `effect_kernel`, `effect_schema`, and `effect_stream` are all available on crates.io.
+- **crates.io namespace audit (2026-11-30):** `effect-runtime` is already published on crates.io (`v0.1.0` by an unrelated project). `core_effect`, `effect_rt`, `effect_macros`, `effect_std`, `effect_testing`, `effect_schema`, and `effect_stream` are all available on crates.io.
 - **Rust 2024 / Tokio realities:**
   - Rust supports default generic type parameters on structs (`struct Effect<A, E = Infallible, R = NoRequirements>`), making common pure and IO signatures concise without extra type aliases.
   - Rust trait objects cannot combine multiple non-auto traits (`dyn ProvidesA + ProvidesB` is illegal), so Swift's existential protocol composition does not translate literally; instead, polymorphic trait bounds (`R: Has<A> + Has<B>`) give commutativity, idempotence, and subset widening natively in `rustc`.
   - Rust's `async` blocks compile into compiler-generated stackless state machines (`Future`) whose `poll()` method can be driven synchronously in a tight trampoline loop without yielding to Tokio's scheduler on pure steps.
   - `tokio::task_local!` provides per-task ambient storage analogous to Swift's `@TaskLocal`, while Tokio `JoinHandle::abort()` drops futures immediately without running async finalizers—making a dedicated cooperative `InterruptSignal` mandatory.
+  - **Facade crate + `prelude` convention:** In Rust, an umbrella distribution crate that re-exports independently versioned sub-crates behind additive Cargo features (like `bevy` over `bevy_*`, `futures` over `futures-*`, or the Remix/Pitlane umbrella model) is called a **facade crate**, while a **`prelude` module** (`core_effect::prelude::*` / `effect_std::prelude::*`) inside a crate re-exports the core types, traits, and macros for one-line imports.
 
 ### Relevant constraints and principles
 
 - [VISION.md](../VISION.md) defines the project's goals, minimum viable product, and five design principles: _Project the semantics, write idiomatic Rust_; _Separate the engine from the surface_; _Make invalid programs uncompilable_; _Tokio-first, never Tokio-leaking_; and _Narrow, composable `effect_*` crates_.
-- [AGENTS.md](../AGENTS.md) requires `effect_std`, `effect_macros`, and `effect_testing` to remain `#![forbid(unsafe_code)]`, every crate to pass `mise run check` (`test`, `doc` with `-D warnings`, `package`, `consumer`, `publish:dry-run`, `hk check --all`, `validate`), and every public API change to be verified from outside through [`consumer/`](../consumer/Cargo.toml).
+- [AGENTS.md](../AGENTS.md) requires `effect_std`, `effect_macros`, `effect_testing`, and `core_effect` to remain `#![forbid(unsafe_code)]`, every crate to pass `mise run check` (`test`, `doc` with `-D warnings`, `package`, `consumer`, `publish:dry-run`, `hk check --all`, `validate`), and every public API change to be verified from outside through [`consumer/`](../consumer/Cargo.toml).
 - Toolchain floor: Rust `1.100.0`, edition `2024`, pinned in [`rust-toolchain.toml`](../rust-toolchain.toml) and [`Cargo.toml`](../Cargo.toml).
 
 ### Quality bar
@@ -50,25 +51,20 @@ Rust applications, CLIs, and libraries—including the `agent-cli` and `cargo-pa
 
 ### Remaining uncertainty
 
-- Final spelling of the low-level runtime crate name (`effect_rt` vs `effect_raw` vs `effect_kernel`), given the `effect-runtime` crates.io conflict.
-- Exact yield macro spelling inside `effect!` / `#[effect_fn]` (`yield_!` vs `eff!` vs explicit `y` handle), given that `yield` is a reserved keyword in Rust 2024 and rejected by `rustfmt`.
-- Ownership/cloning ergonomics on `Fiber::join` and `Effect::succeed` for non-`Clone` Rust values.
-- Whether `effect_rt`, `effect_macros`, `effect_std`, and `effect_testing` stay lockstep-versioned or move to independent Knope packages.
-
-All four are captured explicitly in [Open questions](#open-questions).
+None.
 
 ## Existing baseline
 
-This repository is freshly bootstrapped from the `cargo-package` template as a four-crate Cargo workspace (`crates/effect_rt`, `crates/effect_macros`, `crates/effect_std`, `crates/effect_testing`) with placeholder `version()` stubs and a passing [`consumer/`](../consumer/tests/public_api.rs) test harness. No Effect types or runtime primitives exist yet in Rust.
+This repository is freshly bootstrapped from the `cargo-package` template as a four-crate Cargo workspace (`crates/effect_rt`, `crates/effect_macros`, `crates/effect_std`, `crates/effect_testing`) with lockstep placeholder `0.0.0` stubs and a passing [`consumer/`](../consumer/tests/public_api.rs) test harness. No Effect types or runtime primitives exist yet in Rust.
 
-The closest design baseline is the Swift-first Effect projection (`CS-0001` in `corescript/evolution/proposals/0001-swift-effect-projection.md`). We preserve its two-layer zero-duplication architecture, full 3-channel static type checking (`Success`, `Failure`, `Requirements`), unforgeable `ServiceWitness<S>` capability pattern, orthogonal `ScopedEffect`, Tokio/structured-concurrency execution model, complete 14-module Effect 4.1.7 surface, and deterministic `TestClock`/`TestExecutor` design—while adapting every surface construct to Rust's ownership model, trait system, `Future::poll` state machines, `tokio::task_local!`, and proc macros.
+The closest design baseline is the Swift-first Effect projection (`CS-0001` in `corescript/evolution/proposals/0001-swift-effect-projection.md`). We preserve its two-layer zero-duplication architecture, full 3-channel static type checking (`Success`, `Failure`, `Requirements`), unforgeable `ServiceWitness<S>` capability pattern, orthogonal `ScopedEffect`, Tokio/structured-concurrency execution model, complete 14-module Effect 4.1.7 surface, and deterministic `TestClock`/`TestExecutor` design—while adapting every surface construct to Rust's ownership model, trait system, `Future::poll` state machines, `tokio::task_local!`, proc macros, and Rust's facade-crate + per-crate versioning ecosystem pattern.
 
 ## Proposed solution
 
-Implement the full Effect 4.1.7 core foundation across the four workspace crates so handwritten Rust preserves **all three channels**—`Success`, `Failure`, and `Requirements`—checked statically by `rustc`:
+Implement the full Effect 4.1.7 core foundation across four focused, independently versioned `effect_*` crates (`effect_rt`, `effect_macros`, `effect_std`, `effect_testing`) plus a `core_effect` umbrella/facade crate (mirroring Remix/Pitlane/Bevy) so applications can depend on a single crate and import `core_effect::prelude::*`, while narrow libraries can still depend directly on individual `effect_*` crates. Handwritten Rust preserves **all three channels**—`Success`, `Failure`, and `Requirements`—checked statically by `rustc`:
 
 ```rust
-use effect_std::prelude::*;
+use core_effect::prelude::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cart {
@@ -117,38 +113,54 @@ let cart = runtime.run(load_cart("42".into())).await?;
 
 ## Detailed design
 
-This proposal replaces the placeholder stubs in:
+This proposal updates the workspace layout and replaces the placeholder stubs in:
 
 - [`crates/effect_rt/src/lib.rs`](../crates/effect_rt/src/lib.rs) and [`crates/effect_rt/Cargo.toml`](../crates/effect_rt/Cargo.toml)
 - [`crates/effect_macros/src/lib.rs`](../crates/effect_macros/src/lib.rs) and [`crates/effect_macros/Cargo.toml`](../crates/effect_macros/Cargo.toml)
 - [`crates/effect_std/src/lib.rs`](../crates/effect_std/src/lib.rs) and [`crates/effect_std/Cargo.toml`](../crates/effect_std/Cargo.toml)
 - [`crates/effect_testing/src/lib.rs`](../crates/effect_testing/src/lib.rs) and [`crates/effect_testing/Cargo.toml`](../crates/effect_testing/Cargo.toml)
-- [`Cargo.toml`](../Cargo.toml) (workspace dependencies: `tokio`, `syn`, `quote`, `proc-macro2`, `cron` or minimal cron parser, and `trybuild` as dev-dependency)
-- [`consumer/tests/public_api.rs`](../consumer/tests/public_api.rs) (comprehensive external contract tests)
+- New crate `crates/core_effect/` (`Cargo.toml`, `README.md`, `src/lib.rs`) — the umbrella/facade crate
+- [`Cargo.toml`](../Cargo.toml) (add `crates/core_effect` member, move to per-crate versions instead of `[workspace.package].version`, add workspace dependencies: `tokio`, `syn`, `quote`, `proc-macro2`, cron parser, and `trybuild` as dev-dependency)
+- [`knope.toml`](../knope.toml) (switch from single `[package]` to per-crate `[packages.<name>]` with `<crate>/v<version>` tags)
+- [`mise.toml`](../mise.toml), [`AGENTS.md`](../AGENTS.md), [`README.md`](../README.md), and [`.agents/commit-scopes`](../.agents/commit-scopes) (add `core_effect` facade crate and per-crate release commands/scopes)
+- [`consumer/Cargo.toml`](../consumer/Cargo.toml) and [`consumer/tests/public_api.rs`](../consumer/tests/public_api.rs) (verify all five packaged `.crate` archives, including consuming via `core_effect::prelude::*` and via direct `effect_*` crates)
 
 ### 1. Crate & Module Architecture
 
 ```text
-                ┌─────────────────────┐
-                │    effect_macros    │  (proc-macro: syn 2, quote, proc-macro2)
-                └──────────┬──────────┘
-                           │ re-exported by
-┌───────────────────┐      ▼      ┌───────────────────┐
-│     effect_rt     │◄────────────┤    effect_std     │  (High-level safe typed Rust API)
-└───────────────────┘             └─────────┬─────────┘
-        ▲                                   │
-        │                                   ▼
-        │                         ┌───────────────────┐
-        └─────────────────────────┤  effect_testing   │  (TestClock, TestExecutor, etc.)
-                                  └───────────────────┘
+                        ┌─────────────────────┐
+                        │     core_effect     │  (Umbrella / facade crate + `prelude`)
+                        └──┬──────┬───────┬───┘
+                           │      │       │ (optional `testing` feature)
+            ┌──────────────┘      ▼       └──────────────┐
+            │           ┌─────────────────────┐          │
+            │           │    effect_macros    │          │
+            │           └─────────┬───────────┘          │
+            ▼                     ▼ (re-exported)        ▼
+┌───────────────────┐   ┌─────────────────────┐   ┌───────────────────┐
+│     effect_rt     │◄──┤     effect_std      │◄──┤  effect_testing   │
+└───────────────────┘   └─────────────────────┘   └───────────────────┘
+            ▲                                            │
+            └────────────────────────────────────────────┘
 ```
 
-| Crate            | Safety Policy                                                                                                                         | Audience                                                                  | Responsibility                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `effect_rt`      | `unsafe_code = "warn"`, `undocumented_unsafe_blocks = "warn"` (prefer safe Rust; any justified `unsafe` documented with `// SAFETY:`) | `effect_std`, `effect_testing`, future `effect_*` crates, low-level hosts | Erased `RawEffect`, `RawCause`, `RawReason`, `RawExit`, `RawFiber`, `RawScope`, `RawContext`, `RawLayer`, `MemoMap`, `Defect`, Tokio-first trampoline and scheduler, `CURRENT_FIBER` `tokio::task_local!`, cooperative `InterruptSignal`, supervision registry, and `RawGenerator` polling hook.                                                                                                                                                                                                                                                                          |
-| `effect_macros`  | `#![forbid(unsafe_code)]`                                                                                                             | Re-exported by `effect_std`                                               | Implements `#[effect_fn]`, `effect!`, `scoped!`, `scoped_effect!`, `yield_!`, `#[service]`, `#[environment]`, `merge_layers!`, `provide_service!`, `provide!`, and `#[effect_test]`.                                                                                                                                                                                                                                                                                                                                                                                      |
-| `effect_std`     | `#![forbid(unsafe_code)]`                                                                                                             | Hand-written Rust apps, CLIs, and libraries                               | Strongly typed `Effect<A, E, R>`, `ScopedEffect<A, E, R>`, `Cause<E>`, `Exit<A, E>`, `Done<A>`, `Fiber<A, E>`, `SharedFiber<A, E>`, `InterruptHandle`, `Scope`, `CloseableScope`, `Context<R>`, `Service`, `ServiceWitness<S>`, `Has<S>`, `Reference`, `References`, `Layer<Out, E, In>`, `ManagedRuntime<Out, LayerE>`, `Schedule<Out, In, E, R>`, concurrency primitives (`Ref`, `SynchronizedRef`, `Deferred`, `Queue`, `PubSub`, `Semaphore`, `PartitionedSemaphore`, `Latch`, `FiberSet`, `FiberMap`, `FiberHandle`), and Tokio interop. Re-exports `effect_macros`. |
-| `effect_testing` | `#![forbid(unsafe_code)]`                                                                                                             | Unit & integration tests (`dev-dependencies`)                             | `TestExecutor` (deterministic single-threaded Tokio `LocalSet` quiescence driver), `TestClock`, `TestRandom`, `TestLogger`, `run_effect_test`, and `#[effect_test]`.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Crate            | Safety Policy                                                                                                                         | Audience                                                                  | Responsibility                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `effect_rt`      | `unsafe_code = "warn"`, `undocumented_unsafe_blocks = "warn"` (prefer safe Rust; any justified `unsafe` documented with `// SAFETY:`) | `effect_std`, `effect_testing`, future `effect_*` crates, low-level hosts | Erased `RawEffect`, `RawCause`, `RawReason`, `RawExit`, `RawFiber`, `RawScope`, `RawContext`, `RawLayer`, `MemoMap`, `Defect`, Tokio-first trampoline and scheduler, `CURRENT_FIBER` `tokio::task_local!`, cooperative `InterruptSignal`, supervision registry, and `RawGenerator` polling hook.                                                                                                                                                                                                                                                                                     |
+| `effect_macros`  | `#![forbid(unsafe_code)]`                                                                                                             | Re-exported by `effect_std` and `core_effect`                             | Implements `#[effect_fn]`, `effect!`, `scoped!`, `scoped_effect!`, `yield_!`, `#[service]`, `#[environment]`, `merge_layers!`, `provide_service!`, `provide!`, and `#[effect_test]`.                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `effect_std`     | `#![forbid(unsafe_code)]`                                                                                                             | Narrow Rust libraries or direct consumers                                 | Strongly typed `Effect<A, E, R>`, `ScopedEffect<A, E, R>`, `Cause<E>`, `Exit<A, E>`, `Done<A>`, `Fiber<A, E>`, `SharedFiber<A, E>`, `InterruptHandle`, `Scope`, `CloseableScope`, `Context<R>`, `Service`, `ServiceWitness<S>`, `Has<S>`, `Reference`, `References`, `Layer<Out, E, In>`, `ManagedRuntime<Out, LayerE>`, `Schedule<Out, In, E, R>`, concurrency primitives (`Ref`, `SynchronizedRef`, `Deferred`, `Queue`, `PubSub`, `Semaphore`, `PartitionedSemaphore`, `Latch`, `FiberSet`, `FiberMap`, `FiberHandle`), `prelude`, and Tokio interop. Re-exports `effect_macros`. |
+| `effect_testing` | `#![forbid(unsafe_code)]`                                                                                                             | Unit & integration tests (`dev-dependencies`)                             | `TestExecutor` (deterministic single-threaded Tokio `LocalSet` quiescence driver), `TestClock`, `TestRandom`, `TestLogger`, `run_effect_test`, and `#[effect_test]`.                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `core_effect`    | `#![forbid(unsafe_code)]`                                                                                                             | Default single-dependency entry point for Rust apps, CLIs, and templates  | Umbrella/facade crate re-exporting `effect_std` (at crate root and `core_effect::std`), `effect_rt` (`core_effect::rt`), `effect_macros` (`core_effect::macros`), `core_effect::prelude`, and optional additive features (`testing` → `core_effect::testing`, and future `schema`, `stream`, `cli`, `http`, `sql`).                                                                                                                                                                                                                                                                  |
+
+#### Per-Crate Versioning & Facade Distribution (`knope.toml`)
+
+Each crate in `crates/` carries its own `version` field in its `Cargo.toml` and its own `[packages.<name>]` section in [`knope.toml`](../knope.toml):
+
+- **Independent semver & tags:** Knope releases each changed crate independently using `<crate>/v<version>` tags (`effect_rt/v0.1.0`, `effect_macros/v0.1.0`, `effect_std/v0.1.0`, `effect_testing/v0.1.0`, `core_effect/v0.1.0`). [`.github/workflows/prepare-release.yml`](../.github/workflows/prepare-release.yml) already supports `[packages.<name>]` and raises each newly released crate to `RELEASE_VERSION` (`0.1.0`) independently.
+- **Versioned files per package:** Each `[packages.<name>]` entry updates its own `crates/<name>/Cargo.toml`, its `Cargo.lock` dependency entry, its `[workspace.dependencies]` constraint in root [`Cargo.toml`](../Cargo.toml) (when depended on by sibling crates), and its specific unpacked path in [`consumer/Cargo.toml`](../consumer/Cargo.toml) (`target/crate/package/<name>-(?<version>[^"]+)`).
+- **Authoring change files:** Pull requests use `workbench change-files create --package <name>` for each affected crate.
+- **Umbrella / facade ergonomics:** `core_effect` depends on compatible semver ranges of `effect_rt`, `effect_macros`, `effect_std`, and (behind the optional `testing` feature, off by default) `effect_testing`. Applications and templates can add a single dependency (`core_effect`) and `use core_effect::prelude::*;` without tracking individual sub-crate versions, while libraries that want a minimal dependency graph can depend directly on `effect_std` or `effect_rt`.
+- **Publishing:** `mise run publish` publishes only crates whose current workspace version is not yet on crates.io in topological dependency order (`effect_rt`, `effect_macros` → `effect_std` → `effect_testing` → `core_effect`), avoiding failures on unchanged crates during a partial workspace release.
 
 #### Two-Layer Contract & Zero Duplication
 
@@ -720,26 +732,29 @@ Every intentional departure from `effect@4.1.7` TypeScript is recorded here:
 - [ ] **Compile-time requirement & macro verification (`trybuild`):** Positive and negative compile-fail tests prove: running an effect with unsatisfied `Has<S>` fails at `Effect::run` and `ManagedRuntime::run`; missing a service in `#[environment]` / `merge_layers!` fails; missing a remaining service in `provide_service!` / `provide!` fails; external crates cannot construct `ServiceWitness<S>`; `yield_!` outside `effect!`/`#[effect_fn]` produces a direct `compile_error!`; and raw non-Effect `.await` inside `Effect::gen` produces `RawAwaitInsideEffectGenDefect`.
 - [ ] **Two-layer boundary parity:** Tests verify `Effect::into_raw()` / `Effect::from_raw()` round-trips and confirm type mismatches at raw boundaries surface as `Cause::die(TypeMismatchDefect)`.
 - [ ] **Concurrency stress & performance baseline:** Multi-threaded Tokio stress tests covering cancellation storms, high-contention `Queue`/`PubSub`/`Ref`/`Semaphore`/`Deferred`/`FiberMap`, and concurrent `ManagedRuntime` init/dispose pass cleanly; a benchmark records 1,000,000-step pure trampoline throughput via `effect!` vs plain `tokio::spawn` baseline.
-- [ ] **Full workspace gate & external consumer contract:** `mise run check` (`test`, `doc` with `-D warnings`, `package`, `consumer` exercising packaged `.crate` tarballs from outside, `publish:dry-run`, `hk check --all`, `validate`) passes on Linux, macOS, and Windows CI with zero warnings and `#![forbid(unsafe_code)]` enforced on `effect_std`, `effect_macros`, and `effect_testing`.
+- [ ] **Facade crate, per-crate versioning, & full workspace gate:** `mise run check` (`test`, `doc` with `-D warnings`, `package`, `consumer` exercising all five packaged `.crate` tarballs from outside via both `core_effect::prelude::*`—including default and `--features testing` builds—and direct `effect_*` imports, `publish:dry-run`, `hk check --all`, `validate`) passes on Linux, macOS, and Windows CI with zero warnings, `#![forbid(unsafe_code)]` enforced on `effect_std`, `effect_macros`, `effect_testing`, and `core_effect`, and per-crate `[packages.<name>]` versioning verified with `knope --dry-run`.
 
 ## Compatibility
 
-No compatibility impact. No version has been published to crates.io yet; the four workspace crates currently hold `0.0.0` placeholder stubs.
+No compatibility impact. No version has been published to crates.io yet; the four existing workspace crates currently hold `0.0.0` placeholder stubs and `core_effect` is a new facade crate.
 
 ## Implications on adoption
 
-- Adopting `effect_std` introduces a dependency on `tokio` (minimal required features: `rt`, `sync`, `time`, `macros`) and `effect_rt` (plus `effect_macros` for procedural macros, which pulls `syn`, `quote`, and `proc-macro2` at compile time only).
-- Downstream crates using `effect_testing` add it under `[dev-dependencies]` so test helpers never enter production binaries.
+- Applications, CLIs, and templates can adopt a single dependency (`core_effect`) and `use core_effect::prelude::*;` (pulling `effect_std`, `effect_rt`, `effect_macros`, and minimal `tokio` features `rt`, `sync`, `time`, `macros`, with `syn`/`quote`/`proc-macro2` at compile time only).
+- Narrow libraries that want a minimal dependency graph can depend directly on `effect_std` or `effect_rt` without pulling the facade crate.
+- Downstream crates enable testing helpers either under `[dev-dependencies]` via `effect_testing` or via `core_effect = { ..., features = ["testing"] }` in dev-dependencies so test utilities never enter production binaries.
 - Unblocks the `effect-rust` capability required to migrate the `agent-cli` and `cargo-package` project templates onto Effect.
 - Reversibility: fully reversible before `0.1.0` publication.
 
 ## Scope
 
+- Switch workspace packaging to independent per-crate versioning (`crates/*/Cargo.toml`, `knope.toml` `[packages.<name>]`, `consumer/Cargo.toml`, `mise.toml`, `AGENTS.md`, `README.md`, `.agents/commit-scopes`).
 - Implement `effect_rt` (erased types, Tokio-first trampoline, `CURRENT_FIBER` `tokio::task_local!`, cooperative `InterruptSignal`, supervision, `RawScope`, `RawContext`, `RawLayer`/`MemoMap`, `RawGenDriver`).
-- Implement `effect_std` (full 14-module Effect 4.1.7 typed API, `Has<S>` + `ServiceWitness<S>`, `ManagedRuntime`, Tokio interop, re-exports of `effect_macros`).
+- Implement `effect_std` (full 14-module Effect 4.1.7 typed API, `Has<S>` + `ServiceWitness<S>`, `ManagedRuntime`, Tokio interop, `prelude`, re-exports of `effect_macros`).
 - Implement `effect_macros` (`#[effect_fn]`, `effect!`, `scoped!`, `scoped_effect!`, `yield_!`, `#[service]`, `#[environment]`, `merge_layers!`, `provide_service!`, `provide!`, `#[effect_test]`).
 - Implement `effect_testing` (`TestExecutor`, `TestClock`, `TestRandom`, `TestLogger`, `run_effect_test`).
-- Add comprehensive oracle tests, `trybuild` compile-fail tests, concurrency stress tests, and external [`consumer/`](../consumer/tests/public_api.rs) contract tests.
+- Implement `core_effect` (umbrella/facade crate re-exporting `effect_std`, `effect_rt`, `effect_macros`, `core_effect::prelude`, and optional `testing` feature for `effect_testing`).
+- Add comprehensive oracle tests, `trybuild` compile-fail tests, concurrency stress tests, and external [`consumer/`](../consumer/tests/public_api.rs) contract tests covering both `core_effect` and direct `effect_*` consumption.
 - Add a getting-started guide in `guides/` and update crate READMEs and rustdoc examples.
 
 ### Out of scope
@@ -752,8 +767,8 @@ No compatibility impact. No version has been published to crates.io yet; the fou
 
 ## Preview
 
-- Artifact: local packaged `.crate` verification (`mise run consumer`) and generated rustdoc (`mise run doc` → `target/doc/effect_std/index.html`), plus a prerelease `0.1.0-alpha.1` or path-override rehearsal inside a copy of `agent-cli` / `cargo-package` before publishing `0.1.0`.
-- Reason: this repository's product is a library workspace; compiling a real downstream consumer against the unpacked `.crate` archives and reading the rendered rustdoc exercises the exact public API, macro expansion, compile-fail diagnostics, and crates.io packaging surface with zero premature publication risk.
+- Artifact: local packaged `.crate` verification (`mise run consumer`) and generated rustdoc (`mise run doc` → `target/doc/core_effect/index.html` and `target/doc/effect_std/index.html`), plus a prerelease `0.1.0-alpha.1` or path-override rehearsal inside a copy of `agent-cli` / `cargo-package` before publishing `0.1.0`.
+- Reason: this repository's product is a library workspace; compiling a real downstream consumer against the unpacked `.crate` archives and reading the rendered rustdoc exercises the exact public API, facade crate `prelude`, macro expansion, compile-fail diagnostics, and crates.io packaging surface with zero premature publication risk.
 
 ## Policies and decisions checked
 
@@ -776,10 +791,8 @@ No compatibility impact. No version has been published to crates.io yet; the fou
 - **Syntactic CPS proc-macro lowering (like Swift's `EffectMacros`):** Swift needed syntactic CPS lowering because Swift `async` cannot be polled synchronously without executor suspension. Rust's `Future::poll` IS an explicit compiler-generated stackless state machine, so driving `Effect::gen` synchronously on the trampoline gives 100% native Rust syntax (`?`, `match`, `for`, borrows, `Drop`) with far simpler macros and zero Tokio overhead on pure steps.
 - **Runtime-agnostic async executor trait instead of Tokio-first:** Adds dynamic boxing and timer/task-local abstraction overhead across every hot path when every target Rust template (`agent-cli`, Rust services) already uses Tokio.
 - **Single unified crate instead of `effect_rt` + `effect_std`:** Mixes low-level erased runtime internals with safe user-facing types, weakens the `#![forbid(unsafe_code)]` guarantee on the high-level surface, and prevents future `effect_*` crates from sharing one runtime layer cleanly.
+- **Lockstep workspace versioning (`[package]` in `knope.toml`) without a facade crate:** Couples releases of `effect_rt`, `effect_macros`, `effect_std`, `effect_testing`, and future `effect_*` crates together even when only one layer changes, forcing unnecessary major/minor bumps across stable crates. Independent per-crate versioning (`[packages.<name>]`) paired with the `core_effect` facade crate (like Remix, Pitlane, and Bevy) gives both independent release cadence and single-crate adoption ergonomics.
 
 ## Open questions
 
-- [NEEDS CLARIFICATION: Confirm the low-level runtime crate name `effect_rt` (`effect-runtime` v0.1.0 is already taken on crates.io), or prefer an alternative available name such as `effect_raw` or `effect_kernel`.]
-- [NEEDS CLARIFICATION: Confirm the sequential yield syntax inside `effect!` / `#[effect_fn]` — `yield_!(...)` (recommended; valid Rust 2024 syntax that `rustfmt` formats cleanly), an alternative macro name like `eff!(...)` / `run!(...)`, or using an explicit yield handle `y.run(...).await` / `y.service::<S>().await` without a yield macro.]
-- [NEEDS CLARIFICATION: Confirm the ownership split for `Fiber::join(self)` (moves `A`, works for non-`Clone` types) + `Fiber::into_shared() -> SharedFiber<A, E>` (clonable multi-joiner requiring `A: Clone + Sync`), and `Effect::succeed(a)` requiring `A: Clone + Send + Sync + 'static` (with `Effect::sync` / `Effect::gen` accepting any non-`Clone` `A: Send + 'static`).]
-- [NEEDS CLARIFICATION: Confirm lockstep workspace versioning (`[package]` in `knope.toml`, releasing `effect_rt`, `effect_macros`, `effect_std`, and `effect_testing` together under `v<version>`) vs independent per-crate versioning (`[packages.<name>]`).]
+None.
