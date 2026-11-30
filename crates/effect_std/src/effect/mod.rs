@@ -16,6 +16,7 @@ use effect_rt::{
 use tokio::sync::oneshot;
 
 pub use concurrency::TimeoutError;
+pub(crate) use errors::reject_failures;
 pub use lifecycle::Restore;
 pub use run::RunError;
 
@@ -52,7 +53,7 @@ pub struct Effect<A, E = Infallible, R = NoRequirements> {
 
 /// Contravariant in the environment, covariant in the value and failure, and `Send + Sync`
 /// whatever the parameters, since an effect stores none of them.
-type Variance<A, E, R> = PhantomData<fn(&R) -> Result<A, E>>;
+pub(crate) type Variance<A, E, R> = PhantomData<fn(&R) -> Result<A, E>>;
 
 impl<A, E, R> Effect<A, E, R> {
     pub(crate) fn from_raw_unchecked(raw: RawEffect) -> Self {

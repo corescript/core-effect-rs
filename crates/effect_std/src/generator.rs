@@ -51,6 +51,12 @@ pub struct YieldEffect<A> {
     _marker: PhantomData<fn() -> A>,
 }
 
+impl<A> YieldEffect<A> {
+    pub(crate) fn new(inner: GenYield) -> Self {
+        Self { inner, _marker: PhantomData }
+    }
+}
+
 impl<A: 'static> Future for YieldEffect<A> {
     type Output = A;
 

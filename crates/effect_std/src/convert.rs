@@ -62,6 +62,23 @@ pub(crate) fn cause_from_raw<E: Send + Sync + 'static>(cause: RawCause) -> Cause
     Cause::from_parts(reasons, annotations)
 }
 
+/// Like [`cause_from_raw`], cloning failures that are still shared with another owner, such as
+/// the cause of a memoized layer that every dependent observes.
+pub(crate) fn cause_from_shared_raw<E: Clone + Send + Sync + 'static>(cause: RawCause) -> Cause<E> {
+    let (reasons, annotations) = cause.into_parts();
+    let reasons = reasons
+        .into_iter()
+        .map(|reason| match reason {
+            RawReason::Fail(failure) => {
+                failure.take_cloned::<E>().map_or_else(Reason::Die, Reason::Fail)
+            }
+            RawReason::Die(defect) => Reason::Die(defect),
+            RawReason::Interrupt { fiber_id } => Reason::Interrupt { fiber_id },
+        })
+        .collect();
+    Cause::from_parts(reasons, annotations)
+}
+
 pub(crate) fn exit_from_raw<A: 'static, E: Send + Sync + 'static>(exit: RawExit) -> Exit<A, E> {
     match exit {
         RawExit::Success(value) => match value.take::<A>() {

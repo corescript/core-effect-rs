@@ -40,20 +40,29 @@ mod effect;
 mod exit;
 mod fiber;
 mod generator;
+mod layer;
+mod managed_runtime;
 pub mod prelude;
 pub mod references;
 mod requirements;
+mod scope;
+mod scoped;
 
 pub use cause::{Cause, CauseAnnotations, Done, Reason};
 pub use context::{Context, Reference};
 pub use effect::{Effect, Restore, Resume, RunError, TimeoutError};
+pub use effect_rt::MemoMap;
 pub use effect_rt::{
     Concurrency, Defect, FiberId, ForkInterruptibility, ForkOptions, TypeMismatchDefect,
 };
 pub use exit::Exit;
 pub use fiber::{Fiber, InterruptHandle, SharedFiber};
 pub use generator::{YieldEffect, Yielder};
+pub use layer::Layer;
+pub use managed_runtime::ManagedRuntime;
 pub use requirements::{Has, NoRequirements, Service, ServiceWitness, Single};
+pub use scope::{CloseableScope, ExecutionStrategy, Scope};
+pub use scoped::{ScopedEffect, ScopedYielder};
 
 /// The low-level runtime this crate projects, for interop with erased effects.
 pub use effect_rt as runtime;

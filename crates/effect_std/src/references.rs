@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use effect_rt::{Concurrency, LiveClock, TokioScheduler, references as keys};
+use effect_rt::{Concurrency, LiveClock, MemoMap, TokioScheduler, references as keys};
 
 use crate::context::Reference;
 
@@ -56,5 +56,22 @@ impl Reference for CurrentConcurrency {
 
     fn default_value() -> Concurrency {
         Concurrency::Unbounded
+    }
+}
+
+/// The context key of the memo map nested `Effect::provide` calls share.
+pub(crate) const CURRENT_MEMO_MAP: &str = "effect/CurrentMemoMap";
+
+/// The memo map layers are shared through; a context without one gets a new map at each
+/// `Effect::provide`.
+#[derive(Debug, Clone, Copy)]
+pub struct CurrentMemoMap;
+
+impl Reference for CurrentMemoMap {
+    type Value = MemoMap;
+    const ID: &'static str = CURRENT_MEMO_MAP;
+
+    fn default_value() -> MemoMap {
+        MemoMap::new()
     }
 }

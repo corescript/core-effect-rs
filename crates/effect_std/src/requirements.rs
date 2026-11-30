@@ -36,7 +36,6 @@ pub struct ServiceWitness<S: Service> {
 }
 
 impl<S: Service> ServiceWitness<S> {
-    #[expect(dead_code, reason = "only layers and the environment macros construct witnesses")]
     pub(crate) const fn new() -> Self {
         Self { _private: (), _marker: PhantomData }
     }
