@@ -34,6 +34,11 @@ dependencies = [
 [[package]]
 name = "effect_testing"
 version = "0.0.0"
+dependencies = [
+ "effect_rt",
+ "effect_std",
+ "tokio",
+]
 
 [[package]]
 name = "pin-project-lite"

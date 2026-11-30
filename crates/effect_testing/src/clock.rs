@@ -1,0 +1,176 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use effect_rt::{BoxFuture, Clock};
+use effect_std::{Context, Defect, Effect, Layer, NoRequirements, Reference, references};
+use tokio::sync::oneshot;
+
+use crate::executor::{CurrentTestExecutor, TestExecutor};
+
+#[derive(Debug)]
+struct ClockState {
+    now: SystemTime,
+    next_sleeper: u64,
+    sleepers: BTreeMap<(SystemTime, u64), oneshot::Sender<()>>,
+}
+
+/// A clock whose time moves only when a test moves it.
+///
+/// Sleeping on it registers a sleeper at a virtual deadline. [`TestClock::adjust`] and
+/// [`TestClock::set_time`] wake due sleepers one at a time in deadline order, letting every
+/// fiber run until it parks before the next wake-up, so chained sleeps and schedules fire at
+/// their exact virtual ticks. [`run_effect_test`](crate::run_effect_test) installs one starting at
+/// the Unix epoch; [`TestClock::layer`] installs another.
+#[derive(Clone)]
+pub struct TestClock {
+    state: Arc<Mutex<ClockState>>,
+}
+
+impl TestClock {
+    /// A clock reading `start`, with no sleepers.
+    #[must_use]
+    pub fn new(start: SystemTime) -> Self {
+        let state = ClockState { now: start, next_sleeper: 0, sleepers: BTreeMap::new() };
+        Self { state: Arc::new(Mutex::new(state)) }
+    }
+
+    /// A layer replacing the clock effects read and sleep on with a new test clock reading
+    /// `start`.
+    #[must_use]
+    pub fn layer<E, In>(start: SystemTime) -> Layer<NoRequirements, E, In> {
+        Layer::succeed_context(Self::new(start).context())
+    }
+
+    pub(crate) fn context(&self) -> Context<NoRequirements> {
+        Context::empty()
+            .with_reference::<references::Clock>(Arc::new(self.clone()))
+            .with_reference::<CurrentTestClock>(Some(self.clone()))
+    }
+
+    /// The clock's current virtual time.
+    #[must_use]
+    pub fn current_time(&self) -> SystemTime {
+        self.lock().now
+    }
+
+    /// How many fibers are asleep on the clock.
+    #[must_use]
+    pub fn sleepers(&self) -> usize {
+        self.lock().sleepers.len()
+    }
+
+    /// Moves the running test's clock forward by `duration`, waking each sleeper due by then in
+    /// deadline order and letting fibers run until they park after each.
+    #[must_use]
+    pub fn adjust<E: Send + Sync + 'static, R: 'static>(duration: Duration) -> Effect<(), E, R> {
+        Self::advance(move |clock| clock.current_time() + duration)
+    }
+
+    /// Sets the running test's clock to `time`, waking each sleeper due by then as
+    /// [`TestClock::adjust`] does. Setting an earlier time wakes no one.
+    #[must_use]
+    pub fn set_time<E: Send + Sync + 'static, R: 'static>(time: SystemTime) -> Effect<(), E, R> {
+        Self::advance(move |_| time)
+    }
+
+    fn advance<E: Send + Sync + 'static, R: 'static>(
+        target: impl Fn(&Self) -> SystemTime + Send + Sync + 'static,
+    ) -> Effect<(), E, R> {
+        let target = Arc::new(target);
+        let current =
+            Effect::reference::<CurrentTestClock>().zip(Effect::reference::<CurrentTestExecutor>());
+        current.flat_map(move |(clock, executor)| match clock {
+            Some(clock) => {
+                let target = Arc::clone(&target);
+                Effect::from_future(move || {
+                    let (clock, executor, target) =
+                        (clock.clone(), executor.clone(), target(&clock));
+                    async move { clock.run_until(target, executor.as_ref()).await }
+                })
+            }
+            None => Effect::die(Defect::new("the TestClock moved outside the test runtime")),
+        })
+    }
+
+    async fn run_until(&self, target: SystemTime, executor: Option<&TestExecutor>) {
+        drain(executor).await;
+        while let Some(sleeper) = self.pop_due(target) {
+            // A sleeper whose fiber was interrupted is gone; there is no one to wake.
+            let _ = sleeper.send(());
+            drain(executor).await;
+        }
+        self.advance_to(target);
+        drain(executor).await;
+    }
+
+    fn advance_to(&self, target: SystemTime) {
+        let mut state = self.lock();
+        state.now = state.now.max(target);
+    }
+
+    fn pop_due(&self, target: SystemTime) -> Option<oneshot::Sender<()>> {
+        let mut state = self.lock();
+        let entry = state.sleepers.first_entry().filter(|entry| entry.key().0 <= target)?;
+        let ((deadline, _), sleeper) = entry.remove_entry();
+        state.now = state.now.max(deadline);
+        Some(sleeper)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ClockState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+async fn drain(executor: Option<&TestExecutor>) {
+    if let Some(executor) = executor {
+        executor.drain_until_quiescent().await;
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> SystemTime {
+        self.current_time()
+    }
+
+    fn sleep(&self, duration: Duration) -> BoxFuture<()> {
+        if duration.is_zero() {
+            return Box::pin(async {});
+        }
+        let (wake, woken) = oneshot::channel();
+        let mut state = self.lock();
+        let key = (state.now + duration, state.next_sleeper);
+        state.next_sleeper += 1;
+        state.sleepers.insert(key, wake);
+        Box::pin(async move {
+            if woken.await.is_err() {
+                // The clock is gone, so virtual time can never reach the deadline.
+                std::future::pending::<()>().await;
+            }
+        })
+    }
+}
+
+impl fmt::Debug for TestClock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state = self.lock();
+        f.debug_struct("TestClock")
+            .field("now", &state.now)
+            .field("sleepers", &state.sleepers.len())
+            .finish()
+    }
+}
+
+/// The test clock effects in the running test read, if any.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CurrentTestClock;
+
+impl Reference for CurrentTestClock {
+    type Value = Option<TestClock>;
+    const ID: &'static str = "effect/testing/TestClock";
+
+    fn default_value() -> Self::Value {
+        None
+    }
+}

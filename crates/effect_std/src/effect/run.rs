@@ -5,6 +5,7 @@ use std::fmt;
 use effect_rt::RawContext;
 
 use crate::cause::Cause;
+use crate::context::Context;
 use crate::convert::exit_from_raw;
 use crate::effect::Effect;
 use crate::exit::Exit;
@@ -74,7 +75,7 @@ where
 
     /// Runs the effect on a new fiber and completes with its [`Exit`].
     pub async fn run_exit(self) -> Exit<A, E> {
-        exit_from_raw(effect_rt::run(self.raw, RawContext::empty()).await)
+        self.run_exit_with(Context::empty()).await
     }
 
     /// Starts the effect on a new fiber without waiting for it.
@@ -82,7 +83,7 @@ where
     /// The fiber runs on the Tokio runtime of the caller; outside one, it has already died.
     #[must_use]
     pub fn run_fork(self) -> Fiber<A, E> {
-        Fiber::from_raw(effect_rt::run_fork(self.raw, RawContext::empty()))
+        self.run_fork_with(Context::empty())
     }
 
     /// Runs the effect on the calling thread without a Tokio runtime.
@@ -98,5 +99,36 @@ where
     #[must_use]
     pub fn run_sync_exit(self) -> Exit<A, E> {
         exit_from_raw(effect_rt::run_sync(self.raw, RawContext::empty()))
+    }
+}
+
+impl<A, E, R> Effect<A, E, R>
+where
+    A: Send + 'static,
+    E: Send + Sync + 'static,
+    R: 'static,
+{
+    /// Runs the effect on a new fiber whose context starts as `context`, and completes with its
+    /// value. The context provides the effect's requirements, and its references apply to the
+    /// fiber itself, such as the scheduler it runs on.
+    ///
+    /// # Errors
+    ///
+    /// As [`Effect::run`].
+    pub async fn run_with(self, context: Context<R>) -> Result<A, RunError<E>> {
+        self.run_exit_with(context).await.into_result().map_err(RunError::from_cause)
+    }
+
+    /// Runs the effect on a new fiber whose context starts as `context`, and completes with its
+    /// [`Exit`].
+    pub async fn run_exit_with(self, context: Context<R>) -> Exit<A, E> {
+        exit_from_raw(effect_rt::run(self.raw, context.into_raw()).await)
+    }
+
+    /// Starts the effect on a new fiber whose context starts as `context`, without waiting for
+    /// it.
+    #[must_use]
+    pub fn run_fork_with(self, context: Context<R>) -> Fiber<A, E> {
+        Fiber::from_raw(effect_rt::run_fork(self.raw, context.into_raw()))
     }
 }

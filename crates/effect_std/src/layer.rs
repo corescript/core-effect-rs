@@ -42,6 +42,12 @@ impl<Out, E, In> Layer<Out, E, In> {
         self.raw
     }
 
+    /// A layer providing the services and references `context` holds.
+    #[must_use]
+    pub fn succeed_context(context: Context<Out>) -> Self {
+        Self::from_raw_unchecked(RawLayer::succeed(context.into_raw()))
+    }
+
     /// The same layer, built anew wherever it is used instead of shared.
     #[must_use]
     pub fn fresh(self) -> Self {
