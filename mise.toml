@@ -102,9 +102,26 @@ description = "Build every workspace .crate into target/crate/package/, unpack e
 # libraries mid-run and forces rebuilds. Its own target and build directories avoid both, and
 # pinning the build directory keeps the unpacked copies where consumer/Cargo.toml expects them.
 env = { CARGO_TARGET_DIR = "{{config_root}}/target/crate", CARGO_BUILD_BUILD_DIR = "{{config_root}}/target/crate" }
+# Verifying a crate that depends on a sibling resolves the sibling from a local registry Cargo
+# builds under target/crate/package/tmp-registry. Cargo treats a registry version as immutable: it
+# never re-extracts one into $CARGO_HOME/registry/src/-<hash>/ and never rebuilds one it has
+# built. A crate keeps its version between releases, so without removing both first the
+# verification would build an earlier run's copy of the sibling instead of the current sources.
+# Bash, which Windows runners also provide, runs the script.
 # `--allow-dirty` lets the gate package uncommitted work. The release workflow's `cargo publish`
 # runs on a clean checkout without it.
-run = "cargo package --workspace --locked --allow-dirty"
+shell = "bash -c"
+run = '''
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+packages=""
+for dir in crates/*/; do
+    name="$(basename "$dir")"
+    rm -rf "$cargo_home"/registry/src/-*/"$name"-*
+    packages="$packages --package $name"
+done
+cargo clean --quiet $packages
+cargo package --workspace --locked --allow-dirty
+'''
 
 [tasks.consumer]
 description = "Lint and test consumer/, a downstream crate, against the packaged workspace crates, with and without the facade's `testing` feature"
