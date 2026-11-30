@@ -107,8 +107,8 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static> RawFiberRegistry<K> {
         fiber.on_done(Box::new(move || observer.finished(&key, &observed)));
     }
 
-    /// Forks `effect` as a daemon fiber with the caller's context and supervises it under `key`,
-    /// succeeding with the fiber.
+    /// Forks `effect` as a daemon fiber with the caller's context, started at once as Effect's
+    /// `FiberMap.run` does, and supervises it under `key`, succeeding with the fiber.
     #[must_use]
     pub fn run(&self, key: K, effect: RawEffect, options: RegistryRunOptions) -> RawEffect {
         self.start(effect, options, Some(key.clone()), move |_| key.clone())
@@ -139,15 +139,15 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static> RawFiberRegistry<K> {
                 return interrupted();
             }
             let (registry, key_of) = (registry.clone(), Arc::clone(&key_of));
-            effect.clone().fork_daemon(ForkOptions::new()).flat_map(move |fiber| {
-                match fiber.take::<Arc<RawFiber>>() {
+            effect.clone().fork_daemon(ForkOptions::new().with_start_immediately(true)).flat_map(
+                move |fiber| match fiber.take::<Arc<RawFiber>>() {
                     Ok(fiber) => {
                         registry.set(key_of(&fiber), &fiber, options.only_if_missing);
                         RawEffect::once(RawExit::Success(RawValue::owned(fiber)))
                     }
                     Err(defect) => RawEffect::die(defect),
-                }
-            })
+                },
+            )
         })
     }
 
