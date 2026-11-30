@@ -17,6 +17,9 @@
 //! - **Scopes, contexts, and generators.** [`RawScope`] runs finalizers in reverse order;
 //!   [`RawContext`] is the persistent service and reference map a fiber inherits; generators
 //!   ([`RawEffect::generator`]) drive a Rust future synchronously, running each effect it yields.
+//! - **Concurrency primitives.** [`RawDeferred`], [`RawLatch`], [`RawSemaphore`],
+//!   [`RawPartitionedSemaphore`], [`RawQueue`], and [`RawPubSub`] own every wait and hand-over:
+//!   waits are interruptible, and interruption never loses an item or a permit.
 //!
 //! Applications use the typed `effect_std` crate, or the `core_effect` facade, rather than this
 //! crate directly.
@@ -47,6 +50,7 @@ mod fiber_registry;
 mod fork;
 mod generator;
 mod layer;
+mod primitives;
 mod random;
 pub mod references;
 mod run_loop;
@@ -69,6 +73,10 @@ pub use fiber_registry::{FailureCopier, RawFiberRegistry, RegistryRunOptions};
 pub use fork::{ForkInterruptibility, ForkOptions};
 pub use generator::{GenSlot, GenYield};
 pub use layer::{LayerId, MemoMap, RawLayer};
+pub use primitives::{
+    QueueStrategy, RawDeferred, RawLatch, RawPartitionedSemaphore, RawPubSub, RawQueue,
+    RawSemaphore, RawSubscription,
+};
 pub use random::{LiveRandom, Random, SeededRandom};
 pub use runtime::{RunFuture, run, run_fork, run_sync};
 pub use scheduler::{Scheduler, TokioScheduler};
