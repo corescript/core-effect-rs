@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
-use crate::cause::RawCause;
+use crate::cause::{RawCause, RawReason};
 use crate::context::RawContext;
 use crate::defect::{AsyncInRunSyncDefect, Defect, RawAwaitInsideEffectGenDefect};
 use crate::effect::{AsyncStart, ExitFn, FailureFn, MapFn, Op, RawEffect, SuccessFn};
@@ -110,6 +110,17 @@ impl RunLoop {
 
     fn interrupted_while_interruptible(&self) -> bool {
         self.interruptible && self.fiber.is_interrupt_requested()
+    }
+
+    /// The cause that passes a recovery interruption skips. The failures the recovery would have
+    /// handled cannot reach code expecting what it produces, so they give way to the
+    /// interruption, which is what ends the fiber; defects stay.
+    fn skip_recovery(&self, cause: RawCause) -> RawCause {
+        let (reasons, annotations) = cause.into_parts();
+        let kept =
+            reasons.into_iter().filter(|reason| !matches!(reason, RawReason::Fail(_))).collect();
+        let cause = RawCause::from_parts(kept, annotations);
+        if cause.has_interrupts() { cause } else { cause.combine(self.fiber.interrupt_cause()) }
     }
 
     fn interruption(&self) -> Step {
@@ -224,10 +235,12 @@ impl RunLoop {
 
     fn resume_failure(&mut self, frame: Frame, cause: RawCause) -> Step {
         match frame {
-            Frame::Fold { on_failure: Some(handler), .. }
-                if !self.interrupted_while_interruptible() =>
-            {
-                Step::from_built(catch(|| handler(cause)))
+            Frame::Fold { on_failure: Some(handler), .. } => {
+                if self.interrupted_while_interruptible() {
+                    Step::Done(RawExit::Failure(self.skip_recovery(cause)))
+                } else {
+                    Step::from_built(catch(|| handler(cause)))
+                }
             }
             Frame::RestoreInterruptible(previous) => {
                 self.interruptible = previous;

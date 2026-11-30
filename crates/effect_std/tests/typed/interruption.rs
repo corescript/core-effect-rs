@@ -76,3 +76,37 @@ async fn dropping_a_run_future_interrupts_the_effect_and_runs_its_finalizers() {
     finalized.opened().await;
     assert_eq!(entries(&log), vec!["closed"]);
 }
+
+/// A fiber that, once interruption is pending, fails in an uninterruptible region and lets the
+/// failure flow through `retype` in its interruptible one.
+async fn fail_while_interrupted<E2>(
+    retype: impl Fn(Plain<u8, &'static str>) -> Plain<u8, E2>,
+) -> effect_std::Exit<u8, E2>
+where
+    E2: Send + Sync + 'static,
+{
+    let (entered, release) = (Gate::new(), Gate::new());
+    let failing: Plain<u8, &str> = entered
+        .opening()
+        .zip_right(release.wait())
+        .zip_right(Effect::fail("late"))
+        .uninterruptible();
+    let fiber = retype(failing).run_fork();
+    entered.opened().await;
+    fiber.interrupt_handle().interrupt_now();
+    release.open();
+    fiber
+        .await_exit::<Infallible, NoRequirements>()
+        .run()
+        .await
+        .expect("awaiting the fiber succeeds")
+}
+
+#[tokio::test]
+async fn a_failure_whose_handler_interruption_skips_ends_the_fiber_interrupted_not_mistyped() {
+    let mapped = fail_while_interrupted(|failing| failing.map_error(str::len)).await;
+    assert!(mapped.has_interrupts() && !mapped.has_dies() && !mapped.has_fails());
+
+    let recovered = fail_while_interrupted(|failing| failing.either::<u32>().map(|_| 0)).await;
+    assert!(recovered.has_interrupts() && !recovered.has_dies() && !recovered.has_fails());
+}
