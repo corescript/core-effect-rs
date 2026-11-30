@@ -1,5 +1,6 @@
-//! Pure trampoline throughput: 1,000,000 synchronous steps through an effect generator and
-//! through a `flat_map` loop, against a plain Tokio task awaiting as many ready futures.
+//! Pure trampoline throughput: 1,000,000 synchronous steps through an `effect!` body, an
+//! effect generator, and a `flat_map` loop, against a plain Tokio task awaiting as many ready
+//! futures.
 //!
 //! Run with `mise run bench`. Each case runs five times on a multi-threaded runtime; the fastest
 //! run is reported, since slower ones measure the machine rather than the code.
@@ -7,7 +8,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use effect_std::Effect;
+use effect_std::{Effect, effect};
 
 const STEPS: u32 = 1_000_000;
 const RUNS: usize = 5;
@@ -20,6 +21,16 @@ fn generator() -> Effect<u64> {
         }
         Ok(total)
     })
+}
+
+fn effect_macro() -> Effect<u64> {
+    effect! {
+        let mut total = 0;
+        for step in 0..u64::from(STEPS) {
+            total += yield_!(Effect::succeed(black_box(step)));
+        }
+        Ok(total)
+    }
 }
 
 fn flat_map_loop(step: u64, total: u64) -> Effect<u64> {
@@ -67,6 +78,10 @@ fn main() {
     };
     runtime.block_on(async {
         println!("{STEPS} pure steps, best of {RUNS}:");
+        report(
+            "effect!",
+            fastest(|| async { effect_macro().run().await.unwrap_or_default() }).await,
+        );
         report(
             "Effect::generator",
             fastest(|| async { generator().run().await.unwrap_or_default() }).await,
