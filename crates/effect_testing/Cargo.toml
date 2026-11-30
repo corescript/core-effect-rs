@@ -10,6 +10,7 @@ rust-version.workspace = true
 description = "Deterministic TestClock, TestExecutor, TestRandom, and TestLogger for effect_std"
 
 [dependencies]
+effect_macros.workspace = true
 effect_rt.workspace = true
 effect_std.workspace = true
 # `rt` runs each test on its own current-thread runtime; `sync` wakes virtual-time sleepers.

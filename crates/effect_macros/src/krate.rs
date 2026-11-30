@@ -1,4 +1,4 @@
-//! How generated code names `effect_std`.
+//! How generated code names `effect_std` and `effect_testing`.
 
 use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::{Ident, Span, TokenStream, TokenTree};
@@ -12,18 +12,47 @@ use syn::Error;
 /// or is `effect_std` (its tests and doctests), names it `::effect_std`; one that depends only
 /// on the facade names it `::core_effect::std`.
 pub(crate) fn effect_std() -> TokenStream {
-    path_for(crate_name("effect_std").ok(), crate_name("core_effect").ok())
+    resolve(Crate::EFFECT_STD)
 }
 
-fn path_for(effect_std: Option<FoundCrate>, core_effect: Option<FoundCrate>) -> TokenStream {
-    if let Some(found) = effect_std {
-        return root(&found, "effect_std");
+/// The path to `effect_testing` in the crate being compiled, for `#[effect_test]`: `::effect_testing`
+/// for a crate that depends on it, or `::core_effect::testing` for one that depends only on the
+/// facade with its `testing` feature.
+pub(crate) fn effect_testing() -> TokenStream {
+    resolve(Crate::EFFECT_TESTING)
+}
+
+/// A crate generated code names, and the module the `core_effect` facade re-exports it as.
+#[derive(Clone, Copy)]
+struct Crate {
+    name: &'static str,
+    facade_module: &'static str,
+}
+
+impl Crate {
+    const EFFECT_STD: Self = Self { name: "effect_std", facade_module: "std" };
+    const EFFECT_TESTING: Self = Self { name: "effect_testing", facade_module: "testing" };
+}
+
+fn resolve(target: Crate) -> TokenStream {
+    path_for(target, crate_name(target.name).ok(), crate_name("core_effect").ok())
+}
+
+fn path_for(
+    target: Crate,
+    direct: Option<FoundCrate>,
+    core_effect: Option<FoundCrate>,
+) -> TokenStream {
+    if let Some(found) = direct {
+        return root(&found, target.name);
     }
-    if let Some(found) = core_effect {
-        let facade = root(&found, "core_effect");
-        return quote!(#facade::std);
-    }
-    quote!(::effect_std)
+    let fallback = Ident::new(target.name, Span::call_site());
+    let Some(found) = core_effect else {
+        return quote!(::#fallback);
+    };
+    let (facade, module) =
+        (root(&found, "core_effect"), Ident::new(target.facade_module, Span::call_site()));
+    quote!(#facade::#module)
 }
 
 fn root(found: &FoundCrate, own_name: &str) -> TokenStream {
@@ -55,7 +84,17 @@ mod tests {
     use super::*;
 
     fn path(effect_std: Option<FoundCrate>, core_effect: Option<FoundCrate>) -> String {
-        path_for(effect_std, core_effect).to_string().replace(' ', "")
+        path_for(Crate::EFFECT_STD, effect_std, core_effect).to_string().replace(' ', "")
+    }
+
+    #[test]
+    fn effect_testing_resolves_directly_or_through_the_facade_testing_module() {
+        let testing = |direct, facade| {
+            path_for(Crate::EFFECT_TESTING, direct, facade).to_string().replace(' ', "")
+        };
+        assert_eq!(testing(Some(FoundCrate::Itself), None), "::effect_testing");
+        assert_eq!(testing(None, Some(FoundCrate::Itself)), "::core_effect::testing");
+        assert_eq!(testing(None, None), "::effect_testing");
     }
 
     #[test]

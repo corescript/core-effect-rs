@@ -12,6 +12,7 @@
 mod body;
 mod captures;
 mod effect_fn;
+mod effect_test;
 mod environment;
 mod krate;
 mod provide;
@@ -156,6 +157,41 @@ pub fn service(args: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn environment(args: TokenStream, item: TokenStream) -> TokenStream {
     environment::expand(args.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Turns a function returning an effect into a test that runs it on the deterministic test
+/// runtime of `effect_testing`.
+///
+/// The function takes no parameters and returns the effect, usually an `effect!` body; the test
+/// passes when the effect succeeds and fails with the effect's failure report otherwise. Other
+/// attributes, such as `#[should_panic]` or `#[ignore]`, apply to the generated test. Import the
+/// attribute from `effect_testing` or `core_effect::testing`; the generated code names whichever
+/// the crate depends on.
+///
+/// ```
+/// use std::convert::Infallible;
+/// use std::time::Duration;
+///
+/// use effect_std::prelude::*;
+/// use effect_testing::{TestClock, effect_test};
+///
+/// #[effect_test]
+/// fn a_long_nap_passes_in_no_time() -> Effect<(), Infallible> {
+///     effect! {
+///         let nap = Effect::<(), Infallible>::sleep(Duration::from_secs(3600)).as_value("rested");
+///         let fiber = yield_!(nap.fork_child());
+///         yield_!(TestClock::adjust(Duration::from_secs(3600)));
+///         assert_eq!(yield_!(fiber.join()), "rested");
+///         Ok(())
+///     }
+/// }
+/// # fn main() {}
+/// ```
+#[proc_macro_attribute]
+pub fn effect_test(args: TokenStream, item: TokenStream) -> TokenStream {
+    effect_test::expand(args.into(), item.into())
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

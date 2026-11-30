@@ -17,6 +17,7 @@ name = "effect_macros"
 version = "0.0.0"
 dependencies = [
  "effect_std",
+ "effect_testing",
  "proc-macro-crate",
  "proc-macro2",
  "quote",
@@ -44,6 +45,7 @@ dependencies = [
 name = "effect_testing"
 version = "0.0.0"
 dependencies = [
+ "effect_macros",
  "effect_rt",
  "effect_std",
  "tokio",

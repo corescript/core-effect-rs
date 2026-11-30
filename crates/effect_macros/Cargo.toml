@@ -29,6 +29,7 @@ syn = { workspace = true, features = [
 # stripped from the published manifest, so the dependency cycle never reaches crates.io.
 [dev-dependencies]
 effect_std = { path = "../effect_std" }
+effect_testing = { path = "../effect_testing" }
 
 [lints]
 workspace = true

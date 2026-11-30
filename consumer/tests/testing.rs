@@ -24,3 +24,14 @@ fn virtual_time_and_captured_logs_through_the_facade() {
         ["woke"]
     );
 }
+
+#[core_effect::testing::effect_test]
+fn an_effect_test_through_the_facade() -> Effect<(), std::convert::Infallible> {
+    effect! {
+        let nap = Effect::<(), std::convert::Infallible>::sleep(Duration::from_secs(60));
+        let fiber = yield_!(nap.as_value(3).fork_child());
+        yield_!(TestClock::adjust(Duration::from_secs(60)));
+        assert_eq!(yield_!(fiber.join()), 3);
+        Ok(())
+    }
+}

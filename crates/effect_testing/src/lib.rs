@@ -32,6 +32,7 @@ mod random;
 mod run;
 
 pub use clock::TestClock;
+pub use effect_macros::effect_test;
 pub use executor::TestExecutor;
 pub use logger::TestLogger;
 pub use random::TestRandom;
