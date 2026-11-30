@@ -1,7 +1,7 @@
 # A downstream crate that uses the workspace crates the way a crates.io user does: through their
 # public APIs, built from the files `cargo package` puts in each `.crate`, not from this
 # repository's source. `mise run consumer` packages the workspace, then lints and tests this crate
-# against the unpacked archives.
+# against the unpacked archives, once with default features and once with `--features testing`.
 [package]
 name = "core-effect-consumer"
 version = "0.0.0"
@@ -9,14 +9,20 @@ edition = "2024"
 publish = false
 
 # Only the tests in tests/ use them, so they are dev-dependencies. Each path is the directory
-# `mise run package` unpacks the `.crate` into, named for the version. Knope updates the versions
-# here with Cargo.toml's (see knope.toml); until `mise run package` has run, the directories are
-# missing.
+# `mise run package` unpacks a `.crate` into, named for its version. `mise run consumer:versions`
+# points them at the crates' current versions, and Knope's prepare-release workflow runs it after
+# raising them (see knope.toml); until `mise run package` has run, the directories are missing.
 [dev-dependencies]
+core_effect = { path = "../target/crate/package/core_effect-0.0.0" }
 effect_macros = { path = "../target/crate/package/effect_macros-0.0.0" }
 effect_rt = { path = "../target/crate/package/effect_rt-0.0.0" }
 effect_std = { path = "../target/crate/package/effect_std-0.0.0" }
 effect_testing = { path = "../target/crate/package/effect_testing-0.0.0" }
+
+[features]
+# Builds the facade with its optional `core_effect::testing` re-export, as a downstream crate's
+# dev-dependencies would.
+testing = ["core_effect/testing"]
 
 # Packaged `.crate` archives strip path dependencies and depend on sibling crates by crates.io
 # version. Patching crates.io to the freshly unpacked archives lets consumer/ verify the full

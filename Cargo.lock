@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "core_effect"
+version = "0.0.0"
+dependencies = [
+ "effect_macros",
+ "effect_rt",
+ "effect_std",
+ "effect_testing",
+]
+
+[[package]]
 name = "effect_macros"
 version = "0.0.0"
 
