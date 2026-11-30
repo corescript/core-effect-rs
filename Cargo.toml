@@ -1,0 +1,57 @@
+# The core-effect workspace: low-level runtime (`effect_rt`), authoring and requirement macros
+# (`effect_macros`), safe idiomatic typed Effect API (`effect_std`), and deterministic testing
+# utilities (`effect_testing`). One lint policy, one version floor, one release train.
+[workspace]
+resolver = "3"
+members = [
+    "crates/effect_macros",
+    "crates/effect_rt",
+    "crates/effect_std",
+    "crates/effect_testing",
+]
+
+[workspace.package]
+# Knope owns this version (along with each crate's Cargo.toml, [workspace.dependencies],
+# Cargo.lock, and consumer/Cargo.toml): change files in `.changeset/` bump it in the release pull
+# request. Do not edit it by hand.
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/corescript/core-effect-rs"
+# The oldest Rust this workspace promises to build with. It equals the pinned toolchain because
+# that is the only one the gate builds with; lowering it is a promise that needs its own CI job.
+rust-version = "1.100"
+
+[workspace.dependencies]
+effect_rt = { version = "0.0.0", path = "crates/effect_rt" }
+effect_std = { version = "0.0.0", path = "crates/effect_std" }
+
+# Lint levels are part of the gate: Clippy and rustdoc run with `-D warnings`, so every `warn`
+# here fails `mise run check`. Silence one on the item with `#[expect(..., reason = "...")]`.
+[workspace.lints.rust]
+# Every public item is documented; docs.rs is the workspace's reference.
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+# A `pub` item no public path reaches is dead or a missing `pub(crate)`.
+unreachable_pub = "warn"
+# Safe by default across the workspace. High-level crates additionally `#![forbid(unsafe_code)]`;
+# any justified low-level unsafe in `effect_rt` must document its soundness invariant.
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+# `#[allow]` outlives the problem it hid; `#[expect]` fails once the code no longer needs it.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+# Numeric casts that silently lose data.
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+# A public fallible or panicking function says when it does either.
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+# Ignoring the result of a pure function is a caller bug the compiler can point out.
+must_use_candidate = "warn"
+# Any unsafe block in low-level crates must explain why its invariants hold.
+undocumented_unsafe_blocks = "warn"
+
+[workspace.lints.rustdoc]
+missing_crate_level_docs = "warn"

@@ -1,0 +1,16 @@
+[package]
+name = "effect_macros"
+version.workspace = true
+edition.workspace = true
+include = ["/src/**/*.rs", "/README.md"]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Procedural macros for ergonomic Effect authoring, services, and layer composition"
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true

@@ -1,0 +1,72 @@
+# Keeps one release pull request open from the `release` branch, showing the next version, its
+# changelog entry, and the version-file changes Knope will make. Merging it runs release.yml.
+
+name: Prepare release
+
+on:
+    push:
+        branches: [main]
+
+permissions:
+    contents: write
+    pull-requests: write
+
+concurrency:
+    group: prepare-release
+    cancel-in-progress: true
+
+jobs:
+    prepare-release:
+        # The merge of the release pull request itself has nothing left to prepare.
+        if: "!startsWith(github.event.head_commit.message, 'release: prepare')"
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+            - uses: jdx/mise-action@v5
+              with:
+                  # A release workflow must not restore a cache: a lower-trust workflow
+                  # that can write to the default branch could otherwise plant files in it.
+                  cache: false
+            - name: Configure Git
+              run: |
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            # With no change files there is nothing to release, and Knope exits nonzero.
+            - name: Prepare the release pull request
+              id: prepare
+              run: |
+                  if ! ls .changeset/*.md >/dev/null 2>&1; then
+                      echo "::notice::No change files on main; nothing to release."
+                      exit 0
+                  fi
+                  # A first release is 0.1.0, not 0.0.1. Until a package has a release at or above
+                  # RELEASE_VERSION (a repository variable; 0.1.0 when unset), its next release takes
+                  # that version instead of the one its change files imply. With several Knope
+                  # packages, only the packages the change files touch are raised.
+                  override=()
+                  below_floor() {
+                      released="$(git tag --list "$1[0-9]*" --sort=-v:refname | head -n 1)"
+                      released="${released#"$1"}"
+                      released="${released:-0.0.0}"
+                      [ "$(printf '%s\n%s\n' "$released" "$RELEASE_VERSION" | sort -V | tail -n 1)" != "$released" ]
+                  }
+                  if grep -q '^\[package\]' knope.toml; then
+                      if below_floor v; then
+                          override=(--override-version "$RELEASE_VERSION")
+                      fi
+                  else
+                      changed="$(awk 'FNR == 1 { fence = 0 } /^---$/ { fence++; next } fence == 1 { sub(/:.*/, ""); gsub(/["'\'' ]/, ""); print }' .changeset/*.md | sort -u)"
+                      for name in $(sed -n 's/^\[packages\.\(.*\)\]$/\1/p' knope.toml | tr -d '"'); do
+                          if grep -qx "$name" <<<"$changed" && below_floor "$name/v"; then
+                              override+=(--override-version "$name=$RELEASE_VERSION")
+                          fi
+                      done
+                  fi
+                  mise exec -- varlock run --filter GITHUB_TOKEN -- knope prepare-release --verbose "${override[@]}"
+              env:
+                  # Pull requests opened with GITHUB_TOKEN do not trigger other workflows, and
+                  # the repository must allow Actions to create pull requests.
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  RELEASE_VERSION: ${{ vars.RELEASE_VERSION || '0.1.0' }}

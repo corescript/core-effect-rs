@@ -1,0 +1,16 @@
+[package]
+name = "effect_testing"
+version.workspace = true
+edition.workspace = true
+include = ["/src/**/*.rs", "/README.md"]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Deterministic TestClock, TestExecutor, TestRandom, and TestLogger for effect_std"
+
+[dependencies]
+effect_std.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,11 @@
+# rustfmt reads this for the crate (`cargo fmt`) and for consumer/ (`rustfmt` on its files).
+max_width = 100
+tab_spaces = 4
+hard_tabs = false
+newline_style = "Unix"
+# Use the full width before wrapping.
+use_small_heuristics = "Max"
+# Stable rustfmt sorts imports within blank-line-separated groups but cannot create the groups:
+# write std, external, then crate imports as separate groups by hand.
+reorder_imports = true
+reorder_modules = true

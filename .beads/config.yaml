@@ -73,3 +73,7 @@
 
 sync:
     remote: "git+https://github.com/corescript/core-effect-rs.git"
+export:
+    auto: true
+dolt:
+    auto-push: false

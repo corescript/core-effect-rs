@@ -1,0 +1,16 @@
+[package]
+name = "effect_std"
+version.workspace = true
+edition.workspace = true
+include = ["/src/**/*.rs", "/README.md"]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Safe, idiomatic Rust projection of Effect 4 built on effect_rt"
+
+[dependencies]
+effect_rt.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,6 @@
+# rustup reads this; mise reads mise.toml. Both pin the same toolchain so builds that bypass mise
+# (rust-analyzer, a plain `cargo` from rustup) agree with the gate. Change them together.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

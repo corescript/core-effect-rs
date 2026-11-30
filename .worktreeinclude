@@ -1,0 +1,7 @@
+# What `wt step copy-ignored` carries into a new worktree. A path is copied only if it is both
+# gitignored and listed here, so this file is an allowlist of build caches that are expensive to
+# recreate and safe to share.
+
+# A cold build of the crate, its packaged copy and the consumer is the slowest part of a new
+# worktree.
+target

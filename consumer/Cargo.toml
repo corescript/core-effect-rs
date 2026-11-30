@@ -1,0 +1,32 @@
+# A downstream crate that uses the workspace crates the way a crates.io user does: through their
+# public APIs, built from the files `cargo package` puts in each `.crate`, not from this
+# repository's source. `mise run consumer` packages the workspace, then lints and tests this crate
+# against the unpacked archives.
+[package]
+name = "core-effect-consumer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Only the tests in tests/ use them, so they are dev-dependencies. Each path is the directory
+# `mise run package` unpacks the `.crate` into, named for the version. Knope updates the versions
+# here with Cargo.toml's (see knope.toml); until `mise run package` has run, the directories are
+# missing.
+[dev-dependencies]
+effect_macros = { path = "../target/crate/package/effect_macros-0.0.0" }
+effect_rt = { path = "../target/crate/package/effect_rt-0.0.0" }
+effect_std = { path = "../target/crate/package/effect_std-0.0.0" }
+effect_testing = { path = "../target/crate/package/effect_testing-0.0.0" }
+
+# Packaged `.crate` archives strip path dependencies and depend on sibling crates by crates.io
+# version. Patching crates.io to the freshly unpacked archives lets consumer/ verify the full
+# packaged workspace before those versions exist on crates.io.
+[patch.crates-io]
+effect_macros = { path = "../target/crate/package/effect_macros-0.0.0" }
+effect_rt = { path = "../target/crate/package/effect_rt-0.0.0" }
+effect_std = { path = "../target/crate/package/effect_std-0.0.0" }
+effect_testing = { path = "../target/crate/package/effect_testing-0.0.0" }
+
+# Its own workspace, as a separate project would be. Its Cargo.lock is not committed, so every run
+# resolves the workspace's dependencies the way a new downstream project would today.
+[workspace]

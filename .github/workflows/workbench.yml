@@ -1,0 +1,93 @@
+# Workbench's checks on every pull request: Scoped Commits subjects, and a change file or a
+# `Release-Note: none` trailer. Knope's release pull request, from the `release` branch of this
+# repository, consumes change files instead of adding one, so it is exempt. A fork's branch named
+# `release` is not Knope's, so it is checked.
+#
+# The license check holds the owner's licensing rule: a private repository carries no license at
+# all, and a public one carries the MIT License and declares no other. Making the repository public
+# is the change that adds the license (AGENTS.md says what to add).
+
+name: Workbench
+
+on:
+    pull_request:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: workbench-${{ github.head_ref }}
+    cancel-in-progress: true
+
+jobs:
+    checks:
+        name: Commits and change files
+        if: github.head_ref != 'release' || github.event.pull_request.head.repo.full_name != github.repository
+        runs-on: ubuntu-latest
+        env:
+            BASE_SHA: ${{ github.event.pull_request.base.sha }}
+            HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+            - uses: jdx/mise-action@v5
+            - name: Check commit subjects
+              run: workbench commits check "$BASE_SHA" "$HEAD_SHA"
+            - name: Check change files
+              run: workbench change-files check "$BASE_SHA" "$HEAD_SHA"
+
+    license:
+        name: License
+        runs-on: ubuntu-latest
+        env:
+            PRIVATE: ${{ github.event.repository.private }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - name: Check the license against the repository's visibility
+              run: |
+                  # Root license files, and license declarations in tracked package manifests.
+                  files="$(git ls-files ':(glob)LICENSE*' ':(glob)COPYING*')"
+                  declared="$(git ls-files ':(glob)**/Cargo.toml' ':(glob)**/package.json' ':(glob)**/metadata.lua' |
+                      xargs -r grep -HnE '^[[:space:]]*"?license(\.workspace|-file)?"?[[:space:]]*[=:]' || true)"
+                  if [ "$PRIVATE" = true ]; then
+                      if [ -n "$files$declared" ]; then
+                          echo "::error::This repository is private, and a private repository carries no license. Remove these until the change that makes it public:"
+                          printf '%s\n' "$files" "$declared" | sed '/^$/d'
+                          exit 1
+                      fi
+                      echo "Private, with no license."
+                      exit 0
+                  fi
+                  status=0
+                  template=.agents/templates/LICENSE
+                  if [ ! -f LICENSE ]; then
+                      echo "::error::This repository is public and has no LICENSE. Copy $template to LICENSE, put this year in its copyright line, and add MIT to the package metadata (AGENTS.md)."
+                      status=1
+                  elif [ "$(sed -n 1p LICENSE)" != "MIT License" ] ||
+                      ! sed -n 3p LICENSE | grep -qE '^Copyright \(c\) [0-9]{4} .+$' ||
+                      ! diff -q <(sed 3d LICENSE) <(sed 3d "$template") >/dev/null; then
+                      echo "::error::LICENSE is not the MIT License in $template, with a year and holder in its copyright line."
+                      status=1
+                  fi
+                  others="$(printf '%s\n' "$files" | grep -vx 'LICENSE' | sed '/^$/d' || true)"
+                  if [ -n "$others" ]; then
+                      echo "::error::Only LICENSE may hold the license. Remove: $others"
+                      status=1
+                  fi
+                  not_mit="$(printf '%s\n' "$declared" | grep -vE '(=[[:space:]]*"MIT"|:[[:space:]]*"MIT"|\.workspace[[:space:]]*=[[:space:]]*true)' | sed '/^$/d' || true)"
+                  if [ -n "$not_mit" ]; then
+                      echo "::error::Package metadata must declare MIT and nothing else:"
+                      printf '%s\n' "$not_mit"
+                      status=1
+                  fi
+                  # The root manifest describes what ships, so it must declare the license itself.
+                  for manifest in Cargo.toml package.json metadata.lua; do
+                      if [ -f "$manifest" ] && ! printf '%s\n' "$declared" | cut -d: -f1 | grep -qxF "$manifest"; then
+                          echo "::error::$manifest declares no license. Add MIT to it (AGENTS.md)."
+                          status=1
+                      fi
+                  done
+                  exit "$status"

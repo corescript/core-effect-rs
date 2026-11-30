@@ -1,0 +1,70 @@
+# Knope owns the workspace's version, changelog, and GitHub releases. Change files in `.changeset/`
+# are the only source of version bumps: Scoped Commits subjects are not Conventional Commits.
+
+[package]
+versioned_files = [
+    # Updates `[workspace.package].version` (anchored to column 0 so external deps never match).
+    { path = "Cargo.toml", regex = '(?m)^version = "(?<version>[^"]+)"' },
+    # Updates internal `effect_*` entries in `[workspace.dependencies]`.
+    { path = "Cargo.toml", regex = 'effect_[a-z_]+ = \{ version = "(?<version>[^"]+)"' },
+    # Knope updates each workspace crate's entry in Cargo.lock so `--locked` holds.
+    { path = "Cargo.lock", dependency = "effect_rt" },
+    { path = "Cargo.lock", dependency = "effect_macros" },
+    { path = "Cargo.lock", dependency = "effect_std" },
+    { path = "Cargo.lock", dependency = "effect_testing" },
+    # The consumer depends on the directories `cargo package` unpacks, which carry the version.
+    { path = "consumer/Cargo.toml", regex = 'target/crate/package/effect_[a-z_]+-(?<version>[^"]+)' },
+]
+changelog = "CHANGELOG.md"
+
+[changes]
+ignore_conventional_commits = true
+
+[release_notes]
+change_templates = [
+    "### $summary\n\n$details",
+    "* $summary by @$pr_author_login in #$pr_number",
+    "* $summary",
+]
+
+[github]
+owner = "corescript"
+repo = "core-effect-rs"
+
+# `.github/workflows/prepare-release.yml` runs this on every push to `main`: it keeps one release
+# pull request open from the `release` branch, showing the next version and its changelog entry.
+[[workflows]]
+name = "prepare-release"
+
+[[workflows.steps]]
+type = "Command"
+command = "git switch -c release"
+
+[[workflows.steps]]
+type = "PrepareRelease"
+
+[[workflows.steps]]
+type = "Command"
+command = "git commit -m \"release: prepare $version\""
+
+[[workflows.steps]]
+type = "Command"
+command = "git push --force --set-upstream origin release"
+
+[[workflows.steps]]
+type = "CreatePullRequest"
+base = "main"
+
+[workflows.steps.title]
+template = "release: prepare $version"
+
+[workflows.steps.body]
+template = "Merging this pull request releases core-effect-rs $version: it reruns `mise run check` on the merged commit, publishes the workspace crates (`effect_rt`, `effect_macros`, `effect_std`, `effect_testing`) to crates.io (once trusted publishing is configured), tags `v$version`, and publishes the GitHub release with these notes.\n\n$changelog"
+
+# `.github/workflows/release.yml` runs this when the release pull request merges, after the gate
+# has passed and the crates are on crates.io.
+[[workflows]]
+name = "release"
+
+[[workflows.steps]]
+type = "Release"

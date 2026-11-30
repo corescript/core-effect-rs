@@ -1,0 +1,127 @@
+#:schema https://mise.jdx.dev/schema/mise.json
+# mise owns the tools and the task graph. Every other tool is invoked from a task here, so the
+# local gate and the CI gate cannot drift apart.
+min_version = "2026.11.9"
+
+[settings]
+# Keep mise.lock current as tools change; `mise lock` regenerates it for these platforms. Windows
+# is listed because CI's test job runs `mise install` there (Rust only).
+lockfile = true
+lockfile_platforms = ["macos-arm64", "macos-x64", "linux-x64", "linux-arm64", "windows-x64"]
+
+[tools]
+"github:markmals/workbench" = "3.0.1"
+# hk's version must match the `amends`/`import` URLs in hk.pkl — bump both together.
+hk = "2.8.1"
+gh = "2.103.2"
+# Beads is not in the mise registry; the GitHub release backend installs the same binary
+# `brew install beads` does. Pin it: an older `bd` refuses to open a newer database.
+"github:gastownhall/beads" = "1.3.2" # provides `bd`
+actionlint = "1.7.12"
+dprint = "0.64.3"
+worktrunk = "0.81.0" # provides `wt`
+"github:knope-dev/knope" = { version = "0.24.0", version_prefix = "knope/v" }
+"github:dmno-dev/varlock" = "1.25.0"
+# rust-toolchain.toml pins the same toolchain for rustup; change both together. hk's cargo_fmt
+# and cargo_clippy steps need both components on every machine, CI included.
+rust = { version = "1.100.0", components = "rustfmt,clippy" }
+
+[hooks]
+postinstall = 'ln -sfn "$(mise where github:markmals/workbench)" "{{config_root}}/.workbench"'
+
+# ── The task interface every Workbench project implements ────────────────────
+
+[tasks.setup]
+description = "Idempotent first-run bootstrap: crates, this machine's Beads replica, git hooks"
+run = [
+    "cargo fetch --locked",
+    # A project that already has a Beads workspace restores this machine's replica from the
+    # remote's `refs/dolt/data`; only a project without one creates it. `--skip-hooks` is
+    # load-bearing: without it `bd init` points core.hooksPath at .beads/hooks, and git then
+    # ignores every hook hk installs.
+    "if [ -f .beads/config.yaml ]; then bd bootstrap --yes; else bd init --non-interactive --prefix core-effect --skip-agents --skip-hooks; fi",
+    # Commit `.beads/issues.jsonl` so the work graph is reviewable in a diff.
+    "bd config set export.auto true",
+    # Syncs happen at the process's sync points (`mise run beads:sync`), not on every write.
+    "bd config set dolt.auto-push false",
+    # hk owns every git hook (see hk.pkl). Never run `bd hooks install`.
+    "hk install --mise",
+]
+
+[tasks.check]
+alias = "c"
+description = "The single blocking gate: tests, rustdoc, packaged crates and consumer, publish rehearsal, formatting, Clippy, records"
+# `hk check --all` runs every step in hk.pkl: whitespace, newlines, merge conflicts, actionlint,
+# dprint, rustfmt, and Clippy over all workspace targets with warnings denied.
+depends = ["test", "doc", "consumer", "publish:dry-run"]
+run = ["hk check --all", "mise run validate"]
+
+[tasks.fmt]
+alias = "f"
+description = "Format in place with hk's fixers (dprint, rustfmt); accepts file paths, all files when none"
+usage = 'arg "[files]" help="Files to format" var=#true'
+run = "hk fix ${usage_files:---all}"
+
+[tasks.status]
+description = "Where the work stands: current phase, next action, who acts, and Beads"
+run = "workbench workflow status --output text"
+
+[tasks.validate]
+description = "Check the project's records and its Workbench setup"
+run = ["workbench records validate --output text", "workbench project validate --output text"]
+
+[tasks."beads:sync"]
+description = "Sync this machine's Beads replica with the project's remote"
+run = "workbench beads sync --output text"
+
+[tasks."beads:claim"]
+description = "Claim a Beads item as this machine and confirm the claim survived a sync: `mise run beads:claim -- <id>`"
+run = "workbench beads claim --output text"
+
+[tasks."beads:close"]
+description = """Close a Beads item as this machine's claimant, then sync: `mise run beads:close -- <id> --reason "<reason>"`"""
+run = "workbench beads close --output text"
+
+# ── The workspace ────────────────────────────────────────────────────────────
+
+[tasks.test]
+alias = "t"
+description = "Run unit tests and doctests across all workspace crates"
+run = "cargo test --workspace --locked"
+
+[tasks.doc]
+description = "Build the rustdoc docs.rs will publish for every workspace crate; any warning is an error"
+# RUSTDOCFLAGS reaches only rustdoc, so it lives on the task rather than in a shared `[env]`.
+env = { RUSTDOCFLAGS = "-D warnings" }
+run = "cargo doc --workspace --locked --no-deps"
+
+[tasks.package]
+description = "Build every workspace .crate into target/crate/package/, unpack each there, and verify it compiles"
+# The verification build compiles the unpacked copies with the same unit hashes as the working
+# tree's build. Sharing target/ with `test` and `doc`, which `check` runs in parallel, overwrites
+# libraries mid-run and forces rebuilds. Its own target and build directories avoid both, and
+# pinning the build directory keeps the unpacked copies where consumer/Cargo.toml expects them.
+env = { CARGO_TARGET_DIR = "{{config_root}}/target/crate", CARGO_BUILD_BUILD_DIR = "{{config_root}}/target/crate" }
+# `--allow-dirty` lets the gate package uncommitted work. The release workflow's `cargo publish`
+# runs on a clean checkout without it.
+run = "cargo package --workspace --locked --allow-dirty"
+
+[tasks.consumer]
+description = "Lint and test consumer/, a downstream crate, against the packaged workspace crates"
+depends = ["package"]
+run = [
+    "cargo clippy --manifest-path consumer/Cargo.toml --target-dir target/consumer --all-targets --quiet -- -D warnings",
+    "cargo test --manifest-path consumer/Cargo.toml --target-dir target/consumer",
+]
+
+[tasks."publish:dry-run"]
+description = "Rehearse the workspace upload against crates.io without credentials: metadata, dependency sources, the index"
+# `package` has just built and verified the same files, so this skips a second verification build.
+depends = ["package"]
+run = "cargo publish --workspace --dry-run --locked --allow-dirty --no-verify"
+
+[tasks.publish]
+description = "Publish every workspace crate in dependency order with CARGO_REGISTRY_TOKEN; the release workflow runs this"
+# `--filter` hands Cargo its token alone and validates only that item, so another component's
+# required items in a merged .env.schema never block a publish.
+run = "varlock run --filter CARGO_REGISTRY_TOKEN -- cargo publish --workspace --locked"

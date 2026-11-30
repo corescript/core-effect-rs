@@ -1,0 +1,13 @@
+[package]
+name = "effect_rt"
+version.workspace = true
+edition.workspace = true
+include = ["/src/**/*.rs", "/README.md"]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Low-level, type-erased Tokio-first fiber runtime for CoreEffect"
+
+[lints]
+workspace = true

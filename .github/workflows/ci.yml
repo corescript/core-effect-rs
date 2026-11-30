@@ -1,0 +1,55 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    # `mise run check` is the one definition of the blocking gate, and this job is the only place
+    # it runs automatically: no git hook runs it. Agents wait for this job to pass before marking
+    # a pull request ready or merging it. Only this workflow caches Cargo's registry and build
+    # output: release.yml publishes, so it restores none.
+    check:
+        name: Check
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+            - uses: jdx/mise-action@v5
+            # After mise-action: the cache key includes the Rust toolchain mise installed. A failed
+            # run still saves, so a lint failure does not discard a finished compile.
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+            - run: mise run check
+
+    # The crate's tests and the packaged-crate consumer on the other platforms downstream users
+    # build on. These jobs need only Rust; Workbench ships for macOS and Linux only, so installing
+    # the whole toolset would fail on Windows. `MISE_ENABLE_TOOLS` keeps `mise run` from installing
+    # the rest, and the postinstall hook, which links Workbench, has nothing to link.
+    test:
+        name: Test (${{ matrix.os }})
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [macos-latest, windows-latest]
+        runs-on: ${{ matrix.os }}
+        env:
+            MISE_ENABLE_TOOLS: rust
+            MISE_NO_HOOKS: "1"
+        steps:
+            - uses: actions/checkout@v7
+            - uses: jdx/mise-action@v5
+              with:
+                  install_args: rust
+            - run: mise run test
+            - run: mise run consumer
