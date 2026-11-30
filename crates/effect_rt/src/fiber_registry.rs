@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex};
@@ -39,6 +39,15 @@ struct Running<K> {
     by_key: HashMap<K, Arc<RawFiber>>,
     /// Every fiber still finishing, including replaced ones that are being interrupted.
     all: HashMap<FiberId, Arc<RawFiber>>,
+    /// Keys an `only_if_missing` run is starting a fiber for, so concurrent runs see them taken.
+    reserved: HashSet<K>,
+}
+
+/// How a run may start: the registry is closed, the key is taken, or it may fork.
+enum Start {
+    Closed,
+    Occupied,
+    Fork { reserved: bool },
 }
 
 struct Registry<K> {
@@ -69,7 +78,11 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static> RawFiberRegistry<K> {
         let registry = Registry {
             id: FiberId::next(),
             copy_failure,
-            running: Mutex::new(Some(Running { by_key: HashMap::new(), all: HashMap::new() })),
+            running: Mutex::new(Some(Running {
+                by_key: HashMap::new(),
+                all: HashMap::new(),
+                reserved: HashSet::new(),
+            })),
             size: watch::channel(0).0,
             outcome: watch::channel(Outcome::Pending).0,
         };
@@ -79,6 +92,11 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static> RawFiberRegistry<K> {
     /// Supervises `fiber` under `key`, interrupting the fiber the key held. A closed registry,
     /// or an occupied key with `only_if_missing`, interrupts `fiber` instead.
     pub fn set(&self, key: K, fiber: &Arc<RawFiber>, only_if_missing: bool) {
+        self.supervise(key, fiber, only_if_missing, false);
+    }
+
+    /// [`set`](Self::set), also releasing the key's reservation when this run holds it.
+    fn supervise(&self, key: K, fiber: &Arc<RawFiber>, only_if_missing: bool, reserved: bool) {
         let registry = &self.registry;
         let mut running = lock(&registry.running);
         let Some(state) = running.as_mut() else {
@@ -86,6 +104,9 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static> RawFiberRegistry<K> {
             fiber.interrupt_fork(Some(registry.id));
             return;
         };
+        if reserved {
+            state.reserved.remove(&key);
+        }
         if let Some(held) = state.by_key.get(&key) {
             if Arc::ptr_eq(held, fiber) {
                 return;
@@ -122,33 +143,66 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static> RawFiberRegistry<K> {
         key_of: impl Fn(&RawFiber) -> K + Send + Sync + 'static,
     ) -> RawEffect {
         let (registry, key_of) = (self.clone(), Arc::new(key_of));
-        RawEffect::suspend(move || {
+        let starting = RawEffect::suspend(move || {
             let interrupted = || {
                 RawEffect::once(RawExit::Success(RawValue::owned(RawFiber::interrupted(Some(
                     registry.registry.id,
                 )))))
             };
-            if registry.is_closed() {
-                return if options.interrupt_caller_when_closed {
-                    RawEffect::interrupt()
-                } else {
-                    interrupted()
-                };
-            }
-            if options.only_if_missing && known_key.as_ref().is_some_and(|key| registry.has(key)) {
-                return interrupted();
-            }
-            let (registry, key_of) = (registry.clone(), Arc::clone(&key_of));
+            let reserved = match registry.begin(known_key.as_ref(), options.only_if_missing) {
+                Start::Closed if options.interrupt_caller_when_closed => {
+                    return RawEffect::interrupt();
+                }
+                Start::Closed | Start::Occupied => return interrupted(),
+                Start::Fork { reserved } => reserved,
+            };
+            let (registry, key_of, known_key) =
+                (registry.clone(), Arc::clone(&key_of), known_key.clone());
             effect.clone().fork_daemon(ForkOptions::new().with_start_immediately(true)).flat_map(
                 move |fiber| match fiber.take::<Arc<RawFiber>>() {
                     Ok(fiber) => {
-                        registry.set(key_of(&fiber), &fiber, options.only_if_missing);
+                        registry.supervise(
+                            key_of(&fiber),
+                            &fiber,
+                            options.only_if_missing,
+                            reserved,
+                        );
                         RawEffect::once(RawExit::Success(RawValue::owned(fiber)))
                     }
-                    Err(defect) => RawEffect::die(defect),
+                    Err(defect) => {
+                        registry.unreserve(known_key.as_ref().filter(|_| reserved));
+                        RawEffect::die(defect)
+                    }
                 },
             )
-        })
+        });
+        // Interruption between reserving a key and supervising the fiber would leave the key
+        // reserved for good.
+        starting.uninterruptible()
+    }
+
+    /// Checks whether a run may start and, for an `only_if_missing` run, reserves its key.
+    fn begin(&self, key: Option<&K>, only_if_missing: bool) -> Start {
+        let mut running = lock(&self.registry.running);
+        let Some(state) = running.as_mut() else {
+            return Start::Closed;
+        };
+        match key.filter(|_| only_if_missing) {
+            Some(key) if state.by_key.contains_key(key) || state.reserved.contains(key) => {
+                Start::Occupied
+            }
+            Some(key) => {
+                state.reserved.insert(key.clone());
+                Start::Fork { reserved: true }
+            }
+            None => Start::Fork { reserved: false },
+        }
+    }
+
+    fn unreserve(&self, key: Option<&K>) {
+        if let (Some(key), Some(state)) = (key, lock(&self.registry.running).as_mut()) {
+            state.reserved.remove(key);
+        }
     }
 
     /// The fiber `key` holds.

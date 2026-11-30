@@ -43,3 +43,26 @@ async fn a_contended_fiber_map_releases_every_fiber_it_started() {
     assert!(acquired.load(Ordering::SeqCst) > 0, "jobs ran");
     assert_eq!(acquired.load(Ordering::SeqCst), released.load(Ordering::SeqCst));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_only_if_missing_runs_start_one_fiber_per_key() {
+    const CALLERS: usize = 64;
+    let started = Arc::new(AtomicUsize::new(0));
+    let job: Effect<(), Infallible> = {
+        let started = Arc::clone(&started);
+        Effect::sync(move || started.fetch_add(1, Ordering::SeqCst)).zip_right(Effect::never())
+    };
+    for _ in 0..20 {
+        started.store(0, Ordering::SeqCst);
+        let job = job.clone();
+        let program: Effect<usize, Infallible, NoRequirements> =
+            Effect::scoped(Jobs::make().flat_map(move |jobs: Jobs| {
+                let callers = (0..CALLERS).map(|_| jobs.run(0, job.clone(), true).as_void());
+                ScopedEffect::from(
+                    Effect::all(callers, Concurrency::Unbounded).zip_right(jobs.size()),
+                )
+            }));
+        assert_eq!(program.run().await.ok(), Some(1));
+        assert_eq!(started.load(Ordering::SeqCst), 1);
+    }
+}
