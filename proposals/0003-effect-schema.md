@@ -3,7 +3,7 @@ id: proposal.0003
 title: Composable Schemas, Codecs, and JSON Schema for CoreEffect (`effect_schema`)
 authors: [Mark Malstrom]
 status: draft
-pull-request: ""
+pull-request: https://github.com/corescript/core-effect-rs/pull/3
 issues: []
 supersedes: []
 ---
