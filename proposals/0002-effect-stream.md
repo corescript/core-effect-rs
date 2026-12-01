@@ -3,7 +3,7 @@ id: proposal.0002
 title: Pull-Based Streaming for CoreEffect (`effect_stream`)
 authors: [Mark Malstrom]
 status: draft
-pull-request: ""
+pull-request: https://github.com/corescript/core-effect-rs/pull/2
 issues: []
 supersedes: []
 ---
