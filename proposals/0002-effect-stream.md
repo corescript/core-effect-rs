@@ -304,8 +304,8 @@ No compatibility impact on existing public APIs. Adding `RcRef`, `RcMap`, and `E
 
 ## Preview
 
-- Artifact: local packaged `.crate` verification (`mise run consumer`) and generated rustdoc (`mise run doc` → `target/doc/effect_stream/index.html` and `target/doc/core_effect/index.html`), plus a prerelease rehearsal exercising `Stream::from_async_read` / `Sink::from_async_write` and `TestClock` time-based pipelines from an external consumer crate.
-- Reason: `core-effect-rs` is a library workspace; testing the unpacked `.crate` archives and inspecting rendered docs exercises the exact public API, feature combinations, auto-trait guarantees, and crates.io packaging surface without premature publication.
+- Artifact: a runnable example program (`crates/effect_stream/examples/stream_preview.rs`, runnable with `cargo run -p effect_stream --example stream_preview` and also exercised through `core_effect`) written against the newly implemented `effect_stream` API. It demonstrates end-to-end pull-based streaming: `Stream::acquire_release` cleanup on early `take`, chunked transformations and bounded concurrent `map_effect_par`, `Sink` composition with leftover propagation, `SubscriptionRef` live updates, `RcMap` keyed resource sharing, and `Stream::from_async_read` / `Sink::from_async_write` I/O.
+- Reason: for a library crate, reading and running a real example program written in the new public API is the fastest, most realistic way for a human reviewer to evaluate ergonomics, type inference, error handling, and runtime behavior alongside `mise run consumer` and `mise run doc`.
 
 ## Policies and decisions checked
 
