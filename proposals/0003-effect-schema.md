@@ -336,8 +336,8 @@ No compatibility impact on existing public APIs. `effect_schema` is a new crate,
 
 ## Preview
 
-- Artifact: local packaged `.crate` verification (`mise run consumer`) and generated rustdoc (`mise run doc` → `target/doc/effect_schema/index.html` and `target/doc/core_effect/index.html`), plus a prerelease rehearsal recreating one `agent-cli` command input/output/error contract with `#[derive(EffectSchema)]` and comparing the emitted Draft 2020-12 JSON Schema and ordered JSON error document byte-for-byte.
-- Reason: `core-effect-rs` is a library workspace; compiling a real external consumer against the unpacked `.crate` archives and comparing generated JSON Schema and error output against `agent-cli`'s contract exercises the real macro expansion, codec semantics, and packaging surface without premature crates.io publication.
+- Artifact: a runnable example program (`crates/effect_schema/examples/schema_preview.rs`, runnable with `cargo run -p effect_schema --example schema_preview` and also exercised through `core_effect`) written against the newly implemented `effect_schema` API. It defines a realistic `agent-cli`-style command input, receipt, and `#[derive(TaggedError)]` contract with `#[derive(EffectSchema)]`, runs synchronous `decode_sync` (showing both valid decoding and formatted multi-error `SchemaIssue` trees), decodes CLI-style flags through `to_codec_string_tree`, formats `DateTime` and `Redacted` values, and prints the emitted Draft 2020-12 JSON Schema and field-ordered JSON output.
+- Reason: for a library crate, reading and running a real example program written in the new public API is the fastest, most realistic way for a human reviewer to evaluate authoring ergonomics, macro expansion, error formatting, and emitted schemas alongside `mise run consumer` and `mise run doc`.
 
 ## Policies and decisions checked
 
