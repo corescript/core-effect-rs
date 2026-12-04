@@ -2,7 +2,7 @@
 id: proposal.0004
 title: Rust API Alignment with CoreScript Swift Projection
 authors: [Mark Malstrom]
-status: draft
+status: awaiting-implementation
 pull-request: https://github.com/corescript/core-effect-rs/pull/4
 issues: []
 supersedes: []
