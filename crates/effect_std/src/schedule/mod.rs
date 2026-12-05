@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 pub use cron::{Cron, CronField, CronParseError};
+pub(crate) use repetition::{repeating, retrying};
 
+use crate::Effectful;
 use crate::cause::Done;
 use crate::effect::Effect;
 use crate::references;
@@ -25,17 +27,19 @@ pub type ScheduleDecision<Out> = Result<(Out, Duration), Done<Out>>;
 /// A recurrence policy: after each input it decides whether to recur, after what delay, and
 /// with what output, following Effect 4's relative-duration `Schedule`.
 ///
-/// - `Out` is what the schedule outputs at each step; [`Effect::repeat`] ends with the last one.
-/// - `In` is what the schedule is fed: the value of each run for [`Effect::repeat`], the error
-///   of each failure for [`Effect::retry`].
+/// - `Out` is what the schedule outputs at each step; [`Effectful::repeat`] ends with the last
+///   one.
+/// - `In` is what the schedule is fed: the value of each run for [`Effectful::repeat`], the
+///   error of each failure for [`Effectful::retry`].
 /// - `E` and `R` are the failure and environment of any effects the schedule itself runs.
 ///
 /// A schedule is a description: each use starts a fresh run with its own state, counting attempts
-/// from one and measuring elapsed time from the first input with the context's clock.
+/// from one and measuring elapsed time from the first input with the context's clock. A [`Cron`]
+/// converts into the schedule [`Schedule::from_cron`] builds.
 ///
 /// ```
 /// use std::time::Duration;
-/// use effect_std::{Effect, Schedule};
+/// use effect_std::{Effect, Effectful, Schedule};
 ///
 /// let flaky: Effect<u8, String> = Effect::fail(String::from("busy"));
 /// // Up to three retries, waiting 100 ms, 200 ms, then 400 ms. Constructors are generic over the
@@ -43,6 +47,7 @@ pub type ScheduleDecision<Out> = Result<(Out, Duration), Done<Out>>;
 /// let backoff = Schedule::exponential(Duration::from_millis(100), 2.0).up_to(Some(3), None);
 /// let _retried: Effect<u8, String> = flaky.retry(backoff);
 /// ```
+#[must_use = "a schedule does nothing until an effect repeats or retries with it"]
 pub struct Schedule<Out, In = (), E = Infallible, R = NoRequirements> {
     step: Effect<ScheduleStep<Out, In, E, R>, E, R>,
 }
@@ -60,7 +65,8 @@ pub struct ScheduleStep<Out, In, E = Infallible, R = NoRequirements> {
 }
 
 /// One run of a [`Schedule`] that reads the clock and sleeps: what
-/// [`Schedule::to_step_with_sleep`] produces and [`Effect::repeat`] and [`Effect::retry`] drive.
+/// [`Schedule::to_step_with_sleep`] produces and [`Effectful::repeat`] and [`Effectful::retry`]
+/// drive.
 pub struct ScheduleDriver<Out, In, E = Infallible, R = NoRequirements> {
     step: ScheduleStep<Out, In, E, R>,
 }
@@ -101,7 +107,6 @@ where
     }
 
     /// The effect deciding what the schedule does after `input` at time `now`.
-    #[must_use]
     pub fn decide(&self, now: SystemTime, input: &In) -> Effect<ScheduleDecision<Out>, E, R> {
         (self.decide)(now, input)
     }
@@ -118,7 +123,6 @@ where
     /// on the context's clock and succeeds with `Ok(output)`, otherwise with `Err(Done(output))`
     /// at once. A zero delay does not sleep. The effect owns `input`, so it runs once; running it
     /// again dies.
-    #[must_use]
     pub fn step(&self, input: In) -> Effect<Result<Out, Done<Out>>, E, R> {
         self.step_keeping(input).map(|(_, decision)| decision)
     }
@@ -166,20 +170,17 @@ where
     /// }));
     /// # let _ = countdown;
     /// ```
-    #[must_use]
     pub fn from_step(step: Effect<ScheduleStep<Out, In, E, R>, E, R>) -> Self {
         Self { step }
     }
 
     /// The effect that starts a run of this schedule, succeeding with its step function.
-    #[must_use]
     pub fn to_step(&self) -> Effect<ScheduleStep<Out, In, E, R>, E, R> {
         self.step.clone()
     }
 
     /// The effect that starts a run of this schedule, succeeding with a driver that reads the
     /// context's clock and sleeps for each delay.
-    #[must_use]
     pub fn to_step_with_sleep(&self) -> Effect<ScheduleDriver<Out, In, E, R>, E, R>
     where
         In: Send,

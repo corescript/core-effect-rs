@@ -6,7 +6,9 @@ use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, SystemTime};
 
 use effect_rt::{BoxFuture, Clock};
-use effect_std::{Context, Defect, Effect, Layer, NoRequirements, Reference, references};
+use effect_std::{
+    Context, Defect, Effect, Effectful, Layer, NoRequirements, Reference, references,
+};
 use tokio::sync::oneshot;
 
 use crate::executor::{CurrentTestExecutor, TestExecutor};
@@ -20,11 +22,11 @@ struct ClockState {
 
 /// A clock whose time moves only when a test moves it.
 ///
-/// Sleeping on it registers a sleeper at a virtual deadline. [`TestClock::adjust`] and
+/// Sleeping on it registers a sleeper at a virtual deadline. [`TestClock::advance`] and
 /// [`TestClock::set_time`] wake due sleepers one at a time in deadline order, letting every
 /// fiber run until it parks before the next wake-up, so chained sleeps and schedules fire at
 /// their exact virtual ticks. [`run_effect_test`](crate::run_effect_test) installs one starting at
-/// the Unix epoch; [`TestClock::layer`] installs another.
+/// the Unix epoch, as [`TestClock::default`] does; [`TestClock::layer`] installs another.
 #[derive(Clone)]
 pub struct TestClock {
     state: Arc<Mutex<ClockState>>,
@@ -40,7 +42,6 @@ impl TestClock {
 
     /// A layer replacing the clock effects read and sleep on with a new test clock reading
     /// `start`.
-    #[must_use]
     pub fn layer<E, In>(start: SystemTime) -> Layer<NoRequirements, E, In> {
         Layer::succeed_context(Self::new(start).installed_in(&Context::empty()))
     }
@@ -55,33 +56,31 @@ impl TestClock {
             .with_reference::<CurrentTestClock>(Some(self.clone()))
     }
 
-    /// The clock's current virtual time.
+    /// The clock's current virtual time, as [`Clock::now`] reads it.
     #[must_use]
-    pub fn current_time(&self) -> SystemTime {
+    pub fn now(&self) -> SystemTime {
         self.lock().now
     }
 
-    /// How many fibers are asleep on the clock.
+    /// How many fibers are asleep on the clock, waiting for virtual time to reach them.
     #[must_use]
-    pub fn sleepers(&self) -> usize {
+    pub fn pending_sleepers(&self) -> usize {
         self.lock().sleepers.len()
     }
 
     /// Moves the running test's clock forward by `duration`, waking each sleeper due by then in
     /// deadline order and letting fibers run until they park after each.
-    #[must_use]
-    pub fn adjust<E: Send + Sync + 'static, R: 'static>(duration: Duration) -> Effect<(), E, R> {
-        Self::advance(move |clock| clock.current_time() + duration)
+    pub fn advance<E: Send + Sync + 'static, R: 'static>(duration: Duration) -> Effect<(), E, R> {
+        Self::move_to(move |clock| clock.now() + duration)
     }
 
     /// Sets the running test's clock to `time`, waking each sleeper due by then as
-    /// [`TestClock::adjust`] does. Setting an earlier time wakes no one.
-    #[must_use]
+    /// [`TestClock::advance`] does. Setting an earlier time wakes no one.
     pub fn set_time<E: Send + Sync + 'static, R: 'static>(time: SystemTime) -> Effect<(), E, R> {
-        Self::advance(move |_| time)
+        Self::move_to(move |_| time)
     }
 
-    fn advance<E: Send + Sync + 'static, R: 'static>(
+    fn move_to<E: Send + Sync + 'static, R: 'static>(
         target: impl Fn(&Self) -> SystemTime + Send + Sync + 'static,
     ) -> Effect<(), E, R> {
         let target = Arc::new(target);
@@ -134,9 +133,16 @@ async fn drain(executor: Option<&TestExecutor>) {
     }
 }
 
+impl Default for TestClock {
+    /// A clock reading the Unix epoch, with no sleepers.
+    fn default() -> Self {
+        Self::new(SystemTime::UNIX_EPOCH)
+    }
+}
+
 impl Clock for TestClock {
     fn now(&self) -> SystemTime {
-        self.current_time()
+        self.lock().now
     }
 
     fn sleep(&self, duration: Duration) -> BoxFuture<()> {

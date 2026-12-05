@@ -1,6 +1,9 @@
 //! The packaged `effect_rt` runtime, used the way a downstream crate would.
 
-use effect_rt::{RawContext, RawEffect, RawExit, RawFailure, RawReason, RawValue};
+use effect_rt::{
+    Context as RawContext, Effect as RawEffect, Exit as RawExit, Failure as RawFailure,
+    Reason as RawReason, Value as RawValue,
+};
 
 #[test]
 fn raw_effects_run_synchronously_from_the_packaged_runtime() {

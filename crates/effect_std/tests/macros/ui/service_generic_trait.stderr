@@ -1,0 +1,5 @@
+error: a service is one type under one identifier, so it cannot be generic
+ --> tests/macros/ui/service_generic_trait.rs:4:17
+  |
+4 | trait Repository<T>: Send + Sync {
+  |                 ^^^

@@ -10,7 +10,7 @@ An idiomatic, Tokio-first Rust projection of [Effect](https://effect.website) 4 
 
 Libraries that want a minimal dependency graph can depend on `effect_std` or `effect_rt` directly instead of the facade.
 
-> Status: under development. [`proposals/0001-rust-effect-projection.md`](proposals/0001-rust-effect-projection.md) is being implemented; no version is published yet.
+> Status: under development; no version is published yet.
 
 The minimum supported Rust version is the `rust-version` in [`Cargo.toml`](Cargo.toml).
 
@@ -28,6 +28,8 @@ mise run check               # the gate
 | -------------------------- | ------------------------------------------------------------------------------------------ |
 | `mise run test`            | Unit tests and doctests across every workspace crate                                       |
 | `mise run doc`             | The rustdoc docs.rs will publish for every crate; warnings are errors                      |
+| `mise run cart-demo`       | Run the public-facade cart application with scoped services and a FIFO worker              |
+| `mise run cart-demo:test`  | Verify the cart domain effects with virtual time                                           |
 | `mise run package`         | Build every `.crate` into `target/crate/package/` and verify that the unpacked copies work |
 | `mise run consumer`        | Lint and test `consumer/`, a downstream crate, against the packaged workspace crates       |
 | `mise run publish:dry-run` | Rehearse the workspace crates.io upload without credentials                                |

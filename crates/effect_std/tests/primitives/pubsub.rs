@@ -1,4 +1,4 @@
-use effect_std::{Effect, PubSub, RunError, Subscription};
+use effect_std::{Effect, PubSub, QueueStrategy, RunError, Subscription};
 
 use crate::support::{Plain, interrupted, joined, now, subscribe, suspended, suspends};
 
@@ -25,8 +25,8 @@ fn each_subscriber_receives_every_message_published_after_it_subscribed() {
 #[test]
 fn messages_published_without_subscribers_are_discarded() {
     let pubsub = bounded(1);
-    assert!(pubsub.publish_unsafe(1) && pubsub.publish_unsafe(2));
-    assert_eq!(now(pubsub.size::<(), _>()), 0);
+    assert!(pubsub.publish_sync(1) && pubsub.publish_sync(2));
+    assert_eq!(now(pubsub.len::<(), _>()), 0);
 
     let subscription = subscribe(&pubsub);
     assert_eq!(now(subscription.remaining::<(), _>()), 0);
@@ -36,8 +36,8 @@ fn messages_published_without_subscribers_are_discarded() {
 async fn a_bounded_pubsub_waits_for_its_slowest_subscriber() {
     let pubsub = bounded(1);
     let (fast, slow) = (subscribe(&pubsub), subscribe(&pubsub));
-    assert!(pubsub.publish_unsafe(1));
-    assert!(!pubsub.publish_unsafe(2));
+    assert!(pubsub.publish_sync(1));
+    assert!(!pubsub.publish_sync(2));
     assert!(suspends(pubsub.publish::<(), _>(2)));
     let publisher = suspended(pubsub.publish::<(), _>(2)).await;
 
@@ -81,12 +81,36 @@ fn size_counts_messages_some_subscriber_has_not_taken() {
     assert_eq!(pubsub.capacity(), Some(4));
     let (first, second) = (subscribe(&pubsub), subscribe(&pubsub));
     assert!(now(pubsub.publish_all::<(), _>([1, 2])));
-    assert_eq!(now(pubsub.size::<(), _>()), 2);
+    assert_eq!(now(pubsub.len::<(), _>()), 2);
 
     assert_eq!(take_all(&first), vec![1, 2]);
-    assert_eq!(now(pubsub.size::<(), _>()), 2);
+    assert_eq!(now(pubsub.len::<(), _>()), 2);
     assert_eq!(now(second.take::<(), _>()), 1);
-    assert_eq!(now(pubsub.size::<(), _>()), 1);
+    assert_eq!(now(pubsub.len::<(), _>()), 1);
+}
+
+#[test]
+fn new_creates_a_pubsub_outside_any_effect() {
+    let pubsub: PubSub<u32> = PubSub::new(1, QueueStrategy::Sliding);
+    assert_eq!(pubsub.capacity(), Some(1));
+    let subscription = subscribe(&pubsub);
+    assert!(now(pubsub.is_empty::<(), _>()));
+
+    assert!(pubsub.publish_sync(1) && pubsub.publish_sync(2));
+    assert!(!now(pubsub.is_empty::<(), _>()));
+    assert_eq!(take_all(&subscription), vec![2]);
+    assert!(now(pubsub.is_empty::<(), _>()));
+}
+
+#[test]
+fn make_creates_a_fresh_pubsub_each_run() {
+    let make: Plain<PubSub<u32>> = PubSub::make(2, QueueStrategy::Dropping);
+    let (first, second) = (now(make.clone()), now(make));
+    let subscription = subscribe(&first);
+
+    assert!(first.publish_sync(1) && first.publish_sync(2) && !first.publish_sync(3));
+    assert_eq!(now(second.len::<(), _>()), 0);
+    assert_eq!(take_all(&subscription), vec![1, 2]);
 }
 
 #[test]
@@ -106,11 +130,11 @@ fn take_up_to_and_take_between_take_batches() {
 async fn unsubscribing_frees_room_and_interrupts_takers() {
     let pubsub = bounded(1);
     let (reader, leaver) = (subscribe(&pubsub), subscribe(&pubsub));
-    assert!(pubsub.publish_unsafe(1));
+    assert!(pubsub.publish_sync(1));
     assert_eq!(now(reader.take::<(), _>()), 1);
-    assert!(!pubsub.publish_unsafe(2));
+    assert!(!pubsub.publish_sync(2));
     now(leaver.unsubscribe::<(), _>());
-    assert!(pubsub.publish_unsafe(2));
+    assert!(pubsub.publish_sync(2));
 
     let idle = subscribe(&pubsub);
     let waiting = suspended(idle.take::<(), _>()).await;
@@ -124,7 +148,7 @@ async fn unsubscribing_frees_room_and_interrupts_takers() {
 async fn shutdown_ends_subscriptions_and_interrupts_waiting_publishers() {
     let pubsub = bounded(1);
     let subscription = subscribe(&pubsub);
-    assert!(pubsub.publish_unsafe(1));
+    assert!(pubsub.publish_sync(1));
     let publisher = suspended(pubsub.publish::<(), _>(2)).await;
     let waiting = suspended(pubsub.await_shutdown::<(), _>()).await;
 
@@ -133,7 +157,7 @@ async fn shutdown_ends_subscriptions_and_interrupts_waiting_publishers() {
     assert!(joined(waiting).await.is_ok());
     assert!(matches!(subscription.take::<(), _>().run_sync(), Err(RunError::Interrupted)));
     assert!(!now(pubsub.publish::<(), _>(3)));
-    assert_eq!(now(pubsub.size::<(), _>()), 0);
+    assert_eq!(now(pubsub.len::<(), _>()), 0);
 }
 
 #[tokio::test]
@@ -143,7 +167,7 @@ async fn an_interrupted_subscriber_loses_no_message() {
     let taker = suspended(subscription.take::<(), _>()).await;
 
     assert!(matches!(interrupted(taker).await, Err(RunError::Interrupted)));
-    assert!(pubsub.publish_unsafe(7));
+    assert!(pubsub.publish_sync(7));
     assert_eq!(now(subscription.take::<(), _>()), 7);
 }
 
@@ -151,7 +175,7 @@ async fn an_interrupted_subscriber_loses_no_message() {
 async fn an_interrupted_publisher_publishes_nothing() {
     let pubsub = bounded(1);
     let subscription = subscribe(&pubsub);
-    assert!(pubsub.publish_unsafe(1));
+    assert!(pubsub.publish_sync(1));
     let publisher: Plain<bool> = pubsub.publish(2);
     let publisher = suspended(publisher).await;
 
@@ -166,5 +190,5 @@ fn a_subscription_ends_when_its_scope_closes() {
     let subscription = now(Effect::scoped(pubsub.subscribe::<(), _>()));
 
     assert!(matches!(subscription.take::<(), _>().run_sync(), Err(RunError::Interrupted)));
-    assert!(pubsub.publish_unsafe(1), "the ended subscription holds no room");
+    assert!(pubsub.publish_sync(1), "the ended subscription holds no room");
 }

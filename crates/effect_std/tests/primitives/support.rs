@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use effect_std::runtime::AsyncInRunSyncDefect;
-use effect_std::{Effect, Fiber, NoRequirements, RunError};
+use effect_std::{Effect, Effectful, Fiber, NoRequirements, RunError};
 use tokio::sync::watch;
 
 pub(crate) type Plain<A, E = Infallible> = Effect<A, E, NoRequirements>;
@@ -136,5 +136,5 @@ pub(crate) fn subscribe<A: Clone + Send + Sync + 'static>(
 ) -> effect_std::Subscription<A> {
     let strategy = effect_std::ExecutionStrategy::Sequential;
     let scope = now(effect_std::CloseableScope::make::<(), _>(strategy));
-    now(pubsub.subscribe::<(), _>().provide_scope(&scope.as_scope()))
+    now(pubsub.subscribe::<(), _>().provide_scope(scope.scope()))
 }

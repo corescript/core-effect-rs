@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use effect_std::{Cause, Defect, Effect, NoRequirements, RunError, Schedule};
+use effect_std::{Cause, Defect, Effect, Effectful, NoRequirements, RunError, Schedule};
 
 use crate::support::{ManualClock, StuckClock, secs, start};
 
@@ -17,7 +17,7 @@ fn counter() -> (Arc<AtomicUsize>, Effect<usize, usize>) {
 /// An effect failing with its run number until run `successful`, which succeeds with it.
 fn failing_until(successful: usize) -> (Arc<AtomicUsize>, Effect<usize, usize>) {
     let (runs, count) = counter();
-    (runs, count.and_then(move |run| if run >= successful { Ok(run) } else { Err(run) }))
+    (runs, count.try_map(move |run| if run >= successful { Ok(run) } else { Err(run) }))
 }
 
 #[tokio::test]
@@ -79,7 +79,7 @@ async fn interrupting_a_retry_while_it_waits_stops_it() {
 #[tokio::test]
 async fn retry_feeds_each_error_to_the_schedule() {
     let (runs, failing) = failing_until(usize::MAX);
-    let while_odd = Schedule::recurs(10).while_(|meta| meta.input % 2 == 1);
+    let while_odd = Schedule::recurs(10).while_input(|meta| meta.input % 2 == 1);
     assert!(matches!(failing.retry(while_odd).run().await, Err(RunError::Fail(2))));
     assert_eq!(runs.load(Ordering::SeqCst), 2);
 }
@@ -129,7 +129,7 @@ async fn repeat_n_repeats_that_many_times_and_ends_with_the_last_value() {
 #[tokio::test]
 async fn repeat_stops_at_the_first_failure() {
     let (runs, count) = counter();
-    let failing_second = count.and_then(|run| if run == 2 { Err(run) } else { Ok(run) });
+    let failing_second = count.try_map(|run| if run == 2 { Err(run) } else { Ok(run) });
     assert!(matches!(
         failing_second.repeat(Schedule::forever()).run().await,
         Err(RunError::Fail(2))
@@ -140,7 +140,7 @@ async fn repeat_stops_at_the_first_failure() {
 #[tokio::test]
 async fn repeat_feeds_each_value_to_the_schedule() {
     let (_, count) = counter();
-    let below_three = Schedule::identity().while_(|meta| meta.input < 3);
+    let below_three = Schedule::identity().while_input(|meta| meta.input < 3);
     assert_eq!(count.clone().repeat(below_three).run().await.ok(), Some(3));
 
     let collected = Schedule::identity().collect_outputs().up_to(Some(2), None);

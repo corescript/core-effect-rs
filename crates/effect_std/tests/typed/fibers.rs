@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 
-use effect_std::{Effect, Exit, NoRequirements, RunError};
+use effect_std::{Effect, Effectful, Exit, NoRequirements, RunError};
 
 use crate::support::{Gate, Log, entries, record};
 
@@ -26,7 +26,7 @@ async fn interrupting_a_child_returns_its_interrupted_exit_after_its_finalizers(
         child.fork_child().flat_map(move |fiber| started.wait().zip_right(fiber.interrupt()));
 
     let exit = program.run().await.ok();
-    assert!(exit.is_some_and(|exit| exit.has_interrupts()));
+    assert!(exit.is_some_and(|exit| exit.has_interruption()));
     assert_eq!(entries(&log), vec!["child finalized"]);
 }
 

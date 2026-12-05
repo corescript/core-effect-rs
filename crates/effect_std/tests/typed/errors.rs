@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 
-use effect_std::{Cause, Defect, Effect, Exit, FiberId, RunError};
+use effect_std::{Cause, Defect, Effect, Effectful, Exit, FiberId, RunError};
 
 use crate::support::{Log, entries, record};
 
@@ -62,10 +62,10 @@ async fn error_channel_transformations() {
     let failing = || Effect::<u8, &str>::fail("bad");
 
     assert!(matches!(failing().map_error(str::len).run().await, Err(RunError::Fail(3))));
-    assert_eq!(failing().or_else(Effect::<u8, ()>::succeed(9)).run().await.ok(), Some(9));
-    assert_eq!(failing().either::<Infallible>().run().await.ok(), Some(Err("bad")));
+    assert_eq!(failing().or(Effect::<u8, ()>::succeed(9)).run().await.ok(), Some(9));
+    assert_eq!(failing().result::<Infallible>().run().await.ok(), Some(Err("bad")));
     assert_eq!(failing().option::<Infallible>().run().await.ok(), Some(None));
-    assert!(failing().exit::<Infallible>().run().await.is_ok_and(|exit| exit.has_fails()));
+    assert!(failing().exit::<Infallible>().run().await.is_ok_and(|exit| exit.has_failure()));
     assert_eq!(failing().flip().run().await.ok(), Some("bad"));
     assert!(failing().ignore::<Infallible>().run().await.is_ok());
     assert!(matches!(failing().or_die::<Infallible>().run().await, Err(RunError::Defect(_))));
@@ -76,11 +76,11 @@ async fn sandbox_exposes_the_cause_and_unsandbox_restores_it() {
     let sandboxed = fail_and_die().sandbox();
     let exit: Exit<u8, Cause<&str>> = sandboxed.clone().run_exit().await;
     assert!(
-        matches!(exit, Exit::Failure(cause) if cause.find_error_option().is_some_and(Cause::has_dies))
+        matches!(exit, Exit::Failure(cause) if cause.first_error().is_some_and(Cause::has_defect))
     );
 
     let restored = sandboxed.unsandbox().run_exit().await;
-    assert!(restored.has_fails() && restored.has_dies());
+    assert!(restored.has_failure() && restored.has_defect());
 }
 
 #[tokio::test]

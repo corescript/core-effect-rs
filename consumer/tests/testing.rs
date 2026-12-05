@@ -14,7 +14,7 @@ fn virtual_time_and_captured_logs_through_the_facade() {
         .as_value("rested");
     let program = nap
         .fork_child::<std::convert::Infallible>()
-        .flat_map(|fiber| TestClock::adjust(Duration::from_secs(3600)).zip_right(fiber.join()))
+        .flat_map(|fiber| TestClock::advance(Duration::from_secs(3600)).zip_right(fiber.join()))
         .zip(TestLogger::entries());
 
     let (rested, entries) = run_effect_test(program);
@@ -30,7 +30,7 @@ fn an_effect_test_through_the_facade() -> Effect<(), std::convert::Infallible> {
     effect! {
         let nap = Effect::<(), std::convert::Infallible>::sleep(Duration::from_secs(60));
         let fiber = yield_!(nap.as_value(3).fork_child());
-        yield_!(TestClock::adjust(Duration::from_secs(60)));
+        yield_!(TestClock::advance(Duration::from_secs(60)));
         assert_eq!(yield_!(fiber.join()), 3);
         Ok(())
     }

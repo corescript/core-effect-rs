@@ -1,9 +1,13 @@
+mod fifo;
+
 use std::fmt;
 
 use tokio::runtime::Handle;
 
 use crate::defect::Defect;
 use crate::sync::BoxFuture;
+
+pub use fifo::{FifoDriver, FifoScheduler, NeverIdle, UntilIdle};
 
 /// Where fibers run: starts fiber tasks and yields between them.
 ///

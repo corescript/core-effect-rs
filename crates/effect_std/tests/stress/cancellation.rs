@@ -43,7 +43,7 @@ async fn interrupting_many_fibers_at_once_releases_each_resource_exactly_once() 
             fiber.await_exit::<Infallible, NoRequirements>().run(),
         )
         .await;
-        assert!(matches!(exit, Ok(Ok(exit)) if exit.has_interrupts()));
+        assert!(matches!(exit, Ok(Ok(exit)) if exit.has_interruption()));
     }
     assert_eq!(released.load(Ordering::SeqCst), FIBERS);
 }

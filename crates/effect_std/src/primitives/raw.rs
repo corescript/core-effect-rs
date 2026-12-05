@@ -8,7 +8,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use effect_rt::{RawEffect, RawExit, RawValue};
+use effect_rt::{Effect as RawEffect, Exit as RawExit, Value as RawValue};
 
 use crate::effect::Effect;
 

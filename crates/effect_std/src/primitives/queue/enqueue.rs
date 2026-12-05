@@ -1,4 +1,4 @@
-use effect_rt::{RawCause, RawFailure, RawValue};
+use effect_rt::{Cause as RawCause, Failure as RawFailure, Value as RawValue};
 
 use crate::cause::Cause;
 use crate::convert::cause_to_raw;
@@ -27,42 +27,57 @@ pub trait Enqueue<A, E> {
     /// failed, or shut down rejects it.
     ///
     /// The value moves into the queue, so the effect runs once; running it again dies.
+    #[must_use = "this operation does nothing until run"]
     fn offer<E2, R>(&self, value: A) -> Effect<bool, E2, R>;
 
-    /// Offers `value` outside any effect, without waiting; returns whether the queue accepted
-    /// it. A full suspending queue rejects it.
-    fn offer_unsafe(&self, value: A) -> bool;
+    /// Offers `value` synchronously, outside any effect and without waiting; returns whether
+    /// the queue accepted it. A full suspending queue rejects it.
+    #[must_use]
+    fn offer_sync(&self, value: A) -> bool;
 
     /// Offers every value in order and succeeds with those the queue did not accept: none for a
     /// sliding or unbounded queue, the overflow for a dropping one, and the rest once the queue
     /// stops accepting. A suspending queue waits, interruptibly, until it has taken them all.
     ///
     /// The values move into the queue, so the effect runs once; running it again dies.
+    #[must_use = "this operation does nothing until run"]
     fn offer_all<E2, R>(&self, values: impl IntoIterator<Item = A>) -> Effect<Vec<A>, E2, R>;
 
     /// Ends the queue gracefully: it accepts no new offers, and once its items are taken every
     /// take fails with [`QueueError::Done`](crate::QueueError::Done). Succeeds with whether the
     /// queue was open.
+    #[must_use = "this operation does nothing until run"]
     fn end<E2, R>(&self) -> Effect<bool, E2, R>;
 
-    /// Ends the queue outside any effect; returns whether it was open.
-    fn end_unsafe(&self) -> bool;
+    /// Ends the queue synchronously, outside any effect; returns whether it was open.
+    #[must_use]
+    fn end_sync(&self) -> bool;
 
     /// Fails the queue with `error`: it accepts no new offers, and once its items are taken
     /// every take fails with [`QueueError::Error`](crate::QueueError::Error). Succeeds with
     /// whether the queue was open.
+    #[must_use = "this operation does nothing until run"]
     fn fail<E2, R>(&self, error: E) -> Effect<bool, E2, R>;
+
+    /// Fails the queue with `error` synchronously, outside any effect; returns whether it was
+    /// open.
+    #[must_use]
+    fn fail_sync(&self, error: E) -> bool;
 
     /// Fails the queue with `cause`, whose typed failures each take sees as
     /// [`QueueError::Error`](crate::QueueError::Error). Succeeds with whether the queue was open.
+    #[must_use = "this operation does nothing until run"]
     fn fail_cause<E2, R>(&self, cause: Cause<E>) -> Effect<bool, E2, R>;
 
-    /// Fails the queue with `cause` outside any effect; returns whether it was open.
-    fn fail_cause_unsafe(&self, cause: Cause<E>) -> bool;
+    /// Fails the queue with `cause` synchronously, outside any effect; returns whether it was
+    /// open.
+    #[must_use]
+    fn fail_cause_sync(&self, cause: Cause<E>) -> bool;
 
     /// Shuts the queue down at once: discards its items, rejects waiting offers, and makes every
     /// take fail — with the queue's failure if it was ending, otherwise with interruption.
     /// Succeeds with whether the queue was not already done.
+    #[must_use = "this operation does nothing until run"]
     fn shutdown<E2, R>(&self) -> Effect<bool, E2, R>;
 }
 
@@ -75,12 +90,12 @@ where
         Effect::from_raw_unchecked(self.raw.offer(RawValue::owned(value)))
     }
 
-    fn offer_unsafe(&self, value: A) -> bool {
-        self.raw.offer_unsafe(RawValue::owned(value))
+    fn offer_sync(&self, value: A) -> bool {
+        self.raw.offer_sync(RawValue::owned(value))
     }
 
     fn offer_all<E2, R>(&self, values: impl IntoIterator<Item = A>) -> Effect<Vec<A>, E2, R> {
-        let values = values.into_iter().map(RawValue::owned).collect();
+        let values = values.into_iter().map(RawValue::owned);
         Effect::from_raw_unchecked(convert(self.raw.offer_all(values), items::<A>))
     }
 
@@ -88,20 +103,24 @@ where
         Effect::from_raw_unchecked(self.raw.fail_cause(done::<E>))
     }
 
-    fn end_unsafe(&self) -> bool {
-        self.raw.fail_cause_unsafe(done::<E>)
+    fn end_sync(&self) -> bool {
+        self.raw.fail_cause_sync(done::<E>)
     }
 
     fn fail<E2, R>(&self, error: E) -> Effect<bool, E2, R> {
         self.fail_cause(Cause::fail(error))
     }
 
+    fn fail_sync(&self, error: E) -> bool {
+        self.fail_cause_sync(Cause::fail(error))
+    }
+
     fn fail_cause<E2, R>(&self, cause: Cause<E>) -> Effect<bool, E2, R> {
         Effect::from_raw_unchecked(self.raw.fail_cause(failed(cause)))
     }
 
-    fn fail_cause_unsafe(&self, cause: Cause<E>) -> bool {
-        self.raw.fail_cause_unsafe(failed(cause))
+    fn fail_cause_sync(&self, cause: Cause<E>) -> bool {
+        self.raw.fail_cause_sync(failed(cause))
     }
 
     fn shutdown<E2, R>(&self) -> Effect<bool, E2, R> {

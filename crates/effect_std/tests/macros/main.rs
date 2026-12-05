@@ -2,8 +2,8 @@
 
 mod bodies;
 mod compile_fail;
-mod environments;
 mod functions;
+mod layers;
 mod provision;
 mod services;
 mod support;

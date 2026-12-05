@@ -9,26 +9,26 @@ type Entries = HashMap<Cow<'static, str>, Arc<dyn Any + Send + Sync>>;
 /// The services and references a fiber runs with, keyed by stable string identifiers such as
 /// `"shop/CartStore"` or `"effect/Clock"`.
 ///
-/// A context is a persistent map: cloning is cheap, and [`RawContext::insert`] and
-/// [`RawContext::merge`] return a new context without changing the original, so a fiber that
+/// A context is a persistent map: cloning is cheap, and [`Context::insert`] and
+/// [`Context::merge`] return a new context without changing the original, so a fiber that
 /// provides a service never changes what its parent or siblings see.
 ///
 /// ```
 /// use std::sync::Arc;
-/// use effect_rt::RawContext;
+/// use effect_rt::Context;
 ///
-/// let base = RawContext::empty();
+/// let base = Context::empty();
 /// let with_store = base.insert("shop/CartStore", Arc::new(String::from("memory")));
 ///
 /// assert!(base.get("shop/CartStore").is_none());
 /// assert_eq!(with_store.get_as::<String>("shop/CartStore").as_deref().map(String::as_str), Some("memory"));
 /// ```
 #[derive(Clone, Default)]
-pub struct RawContext {
+pub struct Context {
     entries: Arc<Entries>,
 }
 
-impl RawContext {
+impl Context {
     /// A context with no entries.
     #[must_use]
     pub fn empty() -> Self {
@@ -95,16 +95,17 @@ impl RawContext {
     }
 
     /// The keys present, in no particular order.
+    #[must_use = "the iterator is lazy and does nothing unless consumed"]
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(|key| &**key)
     }
 }
 
-impl fmt::Debug for RawContext {
+impl fmt::Debug for Context {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut keys: Vec<&str> = self.keys().collect();
         keys.sort_unstable();
-        f.debug_struct("RawContext").field("keys", &keys).finish()
+        f.debug_struct("Context").field("keys", &keys).finish()
     }
 }
 
@@ -112,12 +113,12 @@ impl fmt::Debug for RawContext {
 mod tests {
     use std::sync::Arc;
 
-    use super::RawContext;
+    use super::Context;
 
     #[test]
     fn merge_prefers_the_right_hand_entries() {
-        let left = RawContext::empty().insert("a", Arc::new(1_u8)).insert("b", Arc::new(2_u8));
-        let right = RawContext::empty().insert("b", Arc::new(3_u8));
+        let left = Context::empty().insert("a", Arc::new(1_u8)).insert("b", Arc::new(2_u8));
+        let right = Context::empty().insert("b", Arc::new(3_u8));
         let merged = left.merge(&right);
 
         assert_eq!(merged.get_as::<u8>("a").as_deref(), Some(&1));
@@ -127,7 +128,7 @@ mod tests {
 
     #[test]
     fn typed_lookups_ignore_entries_of_another_type() {
-        let context = RawContext::empty().insert("a", Arc::new(1_u8));
+        let context = Context::empty().insert("a", Arc::new(1_u8));
         assert!(context.get_as::<String>("a").is_none());
         assert!(context.contains("a"));
     }

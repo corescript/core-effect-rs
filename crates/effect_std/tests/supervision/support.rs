@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use effect_std::Effect;
+use effect_std::{Effect, Effectful};
 use tokio::sync::watch;
 
 pub(crate) type Log = Arc<Mutex<Vec<String>>>;

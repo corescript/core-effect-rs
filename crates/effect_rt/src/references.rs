@@ -1,13 +1,13 @@
 //! The context keys of the references the runtime itself reads, and their defaults.
 //!
-//! Each reference is stored in a [`RawContext`] as an `Arc` of its value under its key; a
+//! Each reference is stored in a [`Context`] as an `Arc` of its value under its key; a
 //! context without the key uses the default. `effect_std` exposes the same references, typed.
 
 use std::sync::Arc;
 
 use crate::clock::{Clock, LiveClock};
 use crate::concurrency::Concurrency;
-use crate::context::RawContext;
+use crate::context::Context;
 use crate::random::{LiveRandom, Random};
 use crate::scheduler::{Scheduler, TokioScheduler};
 
@@ -34,7 +34,7 @@ pub const DEFAULT_MAX_OPS_BEFORE_YIELD: usize = 2048;
 
 /// The clock in `context`.
 #[must_use]
-pub fn clock(context: &RawContext) -> Arc<dyn Clock> {
+pub fn clock(context: &Context) -> Arc<dyn Clock> {
     context
         .get_as::<Arc<dyn Clock>>(CLOCK)
         .map_or_else(|| Arc::new(LiveClock) as Arc<dyn Clock>, |clock| Arc::clone(&clock))
@@ -42,7 +42,7 @@ pub fn clock(context: &RawContext) -> Arc<dyn Clock> {
 
 /// The random generator in `context`.
 #[must_use]
-pub fn random(context: &RawContext) -> Arc<dyn Random> {
+pub fn random(context: &Context) -> Arc<dyn Random> {
     context
         .get_as::<Arc<dyn Random>>(RANDOM)
         .map_or_else(|| Arc::new(LiveRandom) as Arc<dyn Random>, |random| Arc::clone(&random))
@@ -50,7 +50,7 @@ pub fn random(context: &RawContext) -> Arc<dyn Random> {
 
 /// The scheduler in `context`.
 #[must_use]
-pub fn scheduler(context: &RawContext) -> Arc<dyn Scheduler> {
+pub fn scheduler(context: &Context) -> Arc<dyn Scheduler> {
     context.get_as::<Arc<dyn Scheduler>>(SCHEDULER).map_or_else(
         || Arc::new(TokioScheduler::current()) as Arc<dyn Scheduler>,
         |scheduler| Arc::clone(&scheduler),
@@ -59,7 +59,7 @@ pub fn scheduler(context: &RawContext) -> Arc<dyn Scheduler> {
 
 /// The yield interval in `context`, at least one step.
 #[must_use]
-pub fn max_ops_before_yield(context: &RawContext) -> usize {
+pub fn max_ops_before_yield(context: &Context) -> usize {
     context
         .get_as::<usize>(MAX_OPS_BEFORE_YIELD)
         .map_or(DEFAULT_MAX_OPS_BEFORE_YIELD, |ops| (*ops).max(1))
@@ -67,7 +67,7 @@ pub fn max_ops_before_yield(context: &RawContext) -> usize {
 
 /// The concurrency in `context`.
 #[must_use]
-pub fn current_concurrency(context: &RawContext) -> Concurrency {
+pub fn current_concurrency(context: &Context) -> Concurrency {
     context
         .get_as::<Concurrency>(CURRENT_CONCURRENCY)
         .map_or(Concurrency::Unbounded, |concurrency| *concurrency)

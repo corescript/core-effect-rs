@@ -2,7 +2,9 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use effect_std::{Effect, Has, Layer, NoRequirements, RunError, ScopedEffect, Service, Single};
+use effect_std::{
+    Effect, Effectful, Has, Layer, NoRequirements, RunError, ScopedEffect, Service, Single,
+};
 
 use crate::support::{Log, entries, record};
 
@@ -22,6 +24,27 @@ struct Database {
 
 impl Service for Database {
     const ID: &'static str = "test/Database";
+}
+
+/// A service declared as a trait, provided as `dyn Clock`.
+trait Clock: Send + Sync {
+    fn hour(&self) -> u8;
+}
+
+impl Service for dyn Clock {
+    const ID: &'static str = "test/Clock";
+}
+
+struct Noon;
+
+impl Clock for Noon {
+    fn hour(&self) -> u8 {
+        12
+    }
+}
+
+fn hour<R: Has<dyn Clock>>() -> Effect<u8, String, R> {
+    Effect::service::<dyn Clock>().map(|clock: Arc<dyn Clock>| clock.hour())
 }
 
 fn url<R: Has<Database>>() -> Effect<&'static str, String, R> {
@@ -109,14 +132,65 @@ async fn layer_errors_convert_into_the_effect_error_with_provide_with_error() {
     assert!(matches!(result, Err(RunError::Fail(AppError::Startup("missing env")))));
 }
 
+fn read_url() -> Effect<&'static str, &'static str, Single<Config>> {
+    Effect::service::<Config>().map(|config: Arc<Config>| config.url)
+}
+
 #[tokio::test]
 async fn layer_failures_can_be_recovered() {
     let failing: Layer<Single<Config>, &'static str> = Layer::effect(Effect::fail("missing env"));
-    let recovered = failing.or_else(Layer::succeed(Config { url: "fallback" }));
-    let read: Effect<&'static str, &'static str, Single<Config>> =
-        Effect::service::<Config>().map(|config: Arc<Config>| config.url);
+    let recovered = failing.or(Layer::succeed(Config { url: "fallback" }));
 
-    assert_eq!(read.provide(recovered).run().await.ok(), Some("fallback"));
+    assert_eq!(read_url().provide(recovered).run().await.ok(), Some("fallback"));
+}
+
+#[tokio::test]
+async fn a_lazy_fallback_layer_is_made_only_after_a_failure() {
+    let made = Arc::new(AtomicUsize::new(0));
+    let fallback = |made: &Arc<AtomicUsize>| {
+        let made = Arc::clone(made);
+        move || {
+            made.fetch_add(1, Ordering::SeqCst);
+            Layer::succeed(Config { url: "fallback" })
+        }
+    };
+    let working: Layer<Single<Config>, &'static str> = Layer::succeed(Config { url: "primary" });
+    let failing: Layer<Single<Config>, &'static str> = Layer::effect(Effect::fail("missing env"));
+
+    let primary = read_url().provide(working.or_else(fallback(&made)));
+    assert_eq!(primary.run().await.ok(), Some("primary"));
+    assert_eq!(made.load(Ordering::SeqCst), 0);
+
+    let recovered = read_url().provide(failing.or_else(fallback(&made)));
+    assert_eq!(recovered.run().await.ok(), Some("fallback"));
+    assert_eq!(made.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn shared_layers_provide_unsized_services() {
+    let log = Log::default();
+    let release_log = log.clone();
+    let succeeded: Layer<Single<dyn Clock>, String> = Layer::succeed_arc(Arc::new(Noon));
+    let effected: Layer<Single<dyn Clock>, String> =
+        Layer::effect_arc(Effect::sync(|| Arc::new(Noon) as Arc<dyn Clock>));
+    let scoped: Layer<Single<dyn Clock>, String> = Layer::scoped_arc(Effect::acquire_release(
+        Effect::sync(|| Arc::new(Noon) as Arc<dyn Clock>),
+        move |_, _| record(&release_log, "clock released"),
+    ));
+
+    assert_eq!(hour().provide(succeeded).run().await.ok(), Some(12));
+    assert_eq!(hour().provide(effected).run().await.ok(), Some(12));
+    let program = hour().zip_left(record(&log, "read")).provide(scoped);
+    assert_eq!(program.run().await.ok(), Some(12));
+    assert_eq!(entries(&log), vec!["read", "clock released"]);
+}
+
+#[tokio::test]
+async fn the_default_layer_provides_nothing() {
+    let layer: Layer<NoRequirements, String> = Layer::default();
+    let program: Effect<u8, String> = Effect::succeed(1);
+
+    assert_eq!(program.provide(layer).run().await.ok(), Some(1));
 }
 
 #[tokio::test]
@@ -129,6 +203,18 @@ async fn built_layers_expose_their_context_in_a_scope() {
     );
 
     assert_eq!(program.run().await.ok(), Some("built"));
+}
+
+#[tokio::test]
+async fn built_contexts_look_up_unsized_services() {
+    let layer: Layer<Single<dyn Clock>> = Layer::succeed_arc(Arc::new(Noon));
+    let program: Effect<(u8, Option<u8>, bool), Infallible, NoRequirements> =
+        Effect::scoped(layer.build().map(|context| {
+            let found = context.try_get::<dyn Clock>().map(Clock::hour);
+            (context.get::<dyn Clock>().hour(), found, context.try_get::<Config>().is_none())
+        }));
+
+    assert_eq!(program.run().await.ok(), Some((12, Some(12), true)));
 }
 
 #[tokio::test]

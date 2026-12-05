@@ -1,0 +1,16 @@
+error[E0271]: type mismatch resolving `<ScopedEffect<u8> as Effectful>::Scope == Unscoped`
+ --> tests/macros/ui/unscoped_yield_scoped.rs:9:29
+  |
+9 |         let value = yield_!(connection());
+  |                            -^^^^^^^^^^^^-
+  |                            ||
+  |                            |expected `Unscoped`, found `Scoped`
+  |                            required by a bound introduced by this call
+  |
+note: required by a bound in `Yielder::<E, R>::run`
+ --> src/generator.rs
+  |
+  | impl<E, R> Yielder<E, R>
+...
+  |     pub fn run<Eff: crate::Effectful<Failure = E, Requirements = R, Scope = crate::Unscoped>>(
+  |                                                                     ^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Yielder::<E, R>::run`

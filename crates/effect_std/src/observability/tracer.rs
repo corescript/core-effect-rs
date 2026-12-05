@@ -1,14 +1,14 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use effect_rt::{FiberId, RawEffect, RawExit, references as keys};
+use effect_rt::{Effect as RawEffect, Exit as RawExit, FiberId, references as keys};
 
 use crate::context::Reference;
 use crate::convert::cause_from_raw;
 use crate::exit::Exit;
 use crate::references;
 
-/// Observes the spans effects run in with [`Effect::with_span`](crate::Effect::with_span).
+/// Observes the spans effects run in with [`Effectful::with_span`](crate::Effectful::with_span).
 ///
 /// The running fiber's tracer is the [`references::Tracer`](crate::references::Tracer)
 /// reference, [`NoopTracer`] by default. Each span starts when its effect starts and ends when

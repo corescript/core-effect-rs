@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use super::{Schedule, ScheduleDecision, ScheduleMetadata, ScheduleStep};
+use crate::Effectful;
 use crate::cause::Done;
 use crate::effect::Effect;
 

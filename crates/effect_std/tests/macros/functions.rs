@@ -2,8 +2,11 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use effect_std::prelude::*;
+use effect_std::references;
 
-use crate::support::{Log, entries, record, resource};
+use crate::support::{
+    Labels, Log, Shouting, StartedSpans, entries, failure_spans, record, resource,
+};
 
 #[service("test/Inventory")]
 struct Inventory {
@@ -50,11 +53,70 @@ async fn an_effect_fn_returns_the_effect_its_body_describes() {
 #[tokio::test]
 async fn an_effect_fn_runs_inside_its_span() {
     let exit = reserve(String::from("pear"), 1).provide_service(inventory()).run_exit().await;
-    let spans: Vec<String> = exit
-        .cause()
-        .map(|cause| cause.annotations().spans().map(String::from).collect())
-        .unwrap_or_default();
-    assert_eq!(spans, ["reserve"]);
+    assert_eq!(failure_spans(&exit), ["reserve"]);
+}
+
+#[effect_fn]
+fn reject(item: String) -> Effect<(), ReserveError> {
+    Err(ReserveError::OutOfStock(item))
+}
+
+#[effect_fn(requires(Inventory))]
+fn reserve_all(item: String) -> Effect<u32, ReserveError, R> {
+    let inventory = yield_!(Inventory);
+    match inventory.available(&item) {
+        0 => Err(ReserveError::OutOfStock(item)),
+        available => Ok(available),
+    }
+}
+
+#[tokio::test]
+async fn a_bare_effect_fn_runs_inside_a_span_named_after_its_path() {
+    let rejected = reject(String::from("pear")).run_exit().await;
+    let reserved = reserve_all(String::from("pear")).provide_service(inventory()).run_exit().await;
+
+    assert_eq!(failure_spans(&rejected), ["macros::functions::reject"]);
+    assert_eq!(failure_spans(&reserved), ["macros::functions::reserve_all"]);
+}
+
+#[effect_fn(no_span)]
+fn reject_quietly(item: String) -> Effect<(), ReserveError> {
+    Err(ReserveError::OutOfStock(item))
+}
+
+#[effect_fn(no_span, requires(Inventory))]
+fn reserve_all_quietly(item: String) -> Effect<u32, ReserveError, R> {
+    let inventory = yield_!(Inventory);
+    match inventory.available(&item) {
+        0 => Err(ReserveError::OutOfStock(item)),
+        available => Ok(available),
+    }
+}
+
+#[tokio::test]
+async fn an_effect_fn_without_a_span_runs_outside_any_span() {
+    let rejected = reject_quietly(String::from("pear")).run_exit().await;
+    let reserved =
+        reserve_all_quietly(String::from("pear")).provide_service(inventory()).run_exit().await;
+
+    assert!(failure_spans(&rejected).is_empty());
+    assert!(failure_spans(&reserved).is_empty());
+    let apples = reserve_all_quietly(String::from("apple")).provide_service(inventory());
+    assert_eq!(apples.run().await.ok(), Some(3));
+}
+
+#[effect_fn(requires(dyn Labels))]
+fn shout(name: &'static str) -> Effect<String, Infallible, R> {
+    let labels = yield_!(dyn Labels);
+    Ok(labels.label(name))
+}
+
+#[tokio::test]
+async fn requires_takes_trait_services() {
+    assert_eq!(
+        shout("cart").provide(Shouting.into_layer()).run().await.ok().as_deref(),
+        Some("CART")
+    );
 }
 
 #[effect_fn(requires(Inventory))]
@@ -99,6 +161,23 @@ fn open(log: Log, name: &'static str) -> ScopedEffect<&'static str, String> {
     Ok(opened)
 }
 
+#[effect_fn]
+fn open_bare(log: Log) -> ScopedEffect<&'static str, String> {
+    let opened = yield_!(resource(&log, "socket"));
+    Ok(opened)
+}
+
+#[tokio::test]
+async fn the_tracer_sees_the_spans_of_effect_fns_returning_scoped_effects() {
+    let (log, tracer) = (Log::default(), Arc::new(StartedSpans::default()));
+    let program = Effect::scoped(open(Arc::clone(&log), "file"))
+        .zip(Effect::scoped(open_bare(Arc::clone(&log))))
+        .locally::<references::Tracer>(tracer.clone());
+
+    assert_eq!(program.run().await.ok(), Some(("file", "socket")));
+    assert_eq!(tracer.names(), ["open", "macros::functions::open_bare"]);
+}
+
 #[tokio::test]
 async fn an_effect_fn_returning_a_scoped_effect_acquires_into_its_callers_scope() {
     let log = Log::default();
@@ -138,4 +217,13 @@ async fn methods_see_a_clone_of_their_receiver_on_every_run() {
 
     let discounted = Arc::new(Pricing { rate: 10 }).discounted(10);
     assert_eq!(discounted.run().await.ok(), Some(90));
+}
+
+#[tokio::test]
+async fn a_bare_effect_fn_method_names_its_span_without_its_type() {
+    let tracer = Arc::new(StartedSpans::default());
+    let quote = Pricing { rate: 2 }.quote(3).locally::<references::Tracer>(tracer.clone());
+
+    assert_eq!(quote.run().await.ok(), Some(6));
+    assert_eq!(tracer.names(), ["macros::functions::quote"]);
 }

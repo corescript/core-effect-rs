@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use super::progress::{lock, scale};
 use super::{Schedule, ScheduleDecision, ScheduleMetadata, ScheduleStep};
+use crate::Effectful;
 use crate::cause::Done;
 use crate::effect::Effect;
 
@@ -15,7 +16,6 @@ where
     R: 'static,
 {
     /// Transforms every output, including the final one, with `f`.
-    #[must_use]
     pub fn map<Out2: Send + 'static>(
         self,
         f: impl Fn(ScheduleMetadata<In, Out>) -> Out2 + Send + Sync + 'static,
@@ -24,7 +24,6 @@ where
     }
 
     /// Transforms every output, including the final one, with the effect `f` builds.
-    #[must_use]
     pub fn map_effect<Out2: Send + 'static>(
         self,
         f: impl Fn(ScheduleMetadata<In, Out>) -> Effect<Out2, E, R> + Send + Sync + 'static,
@@ -35,7 +34,6 @@ where
     }
 
     /// Runs the effect `f` builds at each step that recurs, before the delay.
-    #[must_use]
     pub fn tap<X: Send + 'static>(
         self,
         f: impl Fn(&ScheduleMetadata<In, Out>) -> Effect<X, E, R> + Send + Sync + 'static,
@@ -46,10 +44,17 @@ where
         })
     }
 
-    /// Recurs only while `predicate` holds for each step that would recur; the first step it
-    /// rejects stops with that step's output.
-    #[must_use]
-    pub fn while_(
+    /// Recurs only while `predicate` holds for the metadata of each step that would recur, which
+    /// includes the step's input; the first step it rejects stops with that step's output.
+    ///
+    /// ```
+    /// use effect_std::{Effect, Effectful, Schedule};
+    ///
+    /// let busy: Effect<u8, &str> = Effect::fail("busy");
+    /// let retried = busy.retry(Schedule::recurs(3).while_input(|meta| meta.input == "busy"));
+    /// assert!(retried.run_sync().is_err());
+    /// ```
+    pub fn while_input(
         self,
         predicate: impl Fn(&ScheduleMetadata<In, Out>) -> bool + Send + Sync + 'static,
     ) -> Self {
@@ -65,7 +70,6 @@ where
     }
 
     /// Replaces the delay of each step that recurs with the one the effect `f` builds.
-    #[must_use]
     pub fn modify_delay(
         self,
         f: impl Fn(&ScheduleMetadata<In, Out>) -> Effect<Duration, E, R> + Send + Sync + 'static,
@@ -79,7 +83,6 @@ where
     }
 
     /// Adds the duration the effect `f` builds to the delay of each step that recurs.
-    #[must_use]
     pub fn add_delay(
         self,
         f: impl Fn(&ScheduleMetadata<In, Out>) -> Effect<Duration, E, R> + Send + Sync + 'static,
@@ -100,7 +103,6 @@ where
 {
     /// Scales each delay by a random factor in `0.8..1.2`, drawn from the context's
     /// [`Random`](crate::references::Random) generator.
-    #[must_use]
     pub fn jittered(self) -> Self {
         self.on_continue(
             |_| (),
@@ -114,7 +116,6 @@ where
 
     /// Recurs only while at most `times` steps have recurred (when given) and at most `duration`
     /// has elapsed since the first step (when given).
-    #[must_use]
     pub fn up_to(self, times: Option<usize>, duration: Option<Duration>) -> Self {
         self.on_continue(
             |_| (),
@@ -128,7 +129,6 @@ where
 
     /// Recurs while both schedules recur, with the longer of their delays, outputting it: Effect
     /// 4's `max`, formerly `intersect`. Stops with zero when either stops.
-    #[must_use]
     pub fn max<Out2: Send + 'static>(
         self,
         other: Schedule<Out2, In, E, R>,
@@ -140,7 +140,6 @@ where
 
     /// Recurs while either schedule recurs, with the shorter delay of those that recur,
     /// outputting it: Effect 4's `min`, formerly `union`. Stops with zero when both stop.
-    #[must_use]
     pub fn min<Out2: Send + 'static>(
         self,
         other: Schedule<Out2, In, E, R>,
@@ -173,7 +172,6 @@ where
 
     /// Runs `self` until it stops, then `other` from the same step, outputting `Err` of `self`'s
     /// outputs and `Ok` of `other`'s: Effect 4's `concatResult`, formerly `andThenEither`.
-    #[must_use]
     pub fn concat_result<Out2: Send + 'static>(
         self,
         other: Schedule<Out2, In, E, R>,
@@ -202,7 +200,6 @@ where
 
     /// Runs `self` until it stops, then `other` from the same step: Effect 4's `concat`,
     /// formerly `andThen`.
-    #[must_use]
     pub fn concat(self, other: Self) -> Self {
         self.concat_result(other).map_outputs(
             |_| (),
@@ -213,7 +210,6 @@ where
     }
 
     /// Outputs every output so far, this step's included.
-    #[must_use]
     pub fn collect_outputs(self) -> Schedule<Vec<Out>, In, E, R>
     where
         Out: Clone,

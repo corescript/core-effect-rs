@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use effect_std::{Effect, Has, Layer, ManagedRuntime, RunError, Service, Single};
+use effect_std::{Effect, Effectful, Has, Layer, ManagedRuntime, RunError, Service, Single};
 
 #[derive(Clone)]
 struct Store {
@@ -41,7 +41,7 @@ async fn a_layer_provides_and_releases_a_scoped_service() {
 #[tokio::test]
 async fn a_managed_runtime_runs_effects_until_disposed() {
     let released = Arc::new(Mutex::new(false));
-    let runtime = ManagedRuntime::make(store_layer(&released));
+    let runtime = ManagedRuntime::new(store_layer(&released));
 
     assert_eq!(runtime.run(store_name()).await.ok(), Some("memory"));
     assert!(!*released.lock().unwrap_or_else(PoisonError::into_inner));

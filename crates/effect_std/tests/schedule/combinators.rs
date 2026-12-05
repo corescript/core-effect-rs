@@ -51,11 +51,12 @@ fn tap_runs_its_effect_only_when_recurring() {
 }
 
 #[test]
-fn while_stops_at_the_first_rejected_step() {
-    let below_two: Schedule<usize> = Schedule::forever().while_(|meta| meta.output < 2);
+fn while_input_stops_at_the_first_rejected_step() {
+    let below_two: Schedule<usize> = Schedule::forever().while_input(|meta| meta.output < 2);
     assert_eq!(decisions(&below_two, units(3)), vec![Ok((0, ZERO)), Ok((1, ZERO)), Err(Done(2))]);
 
-    let until_stop: Schedule<&str, &str> = Schedule::identity().while_(|meta| meta.input != "stop");
+    let until_stop: Schedule<&str, &str> =
+        Schedule::identity().while_input(|meta| meta.input != "stop");
     let steps = vec![(ZERO, "go"), (ZERO, "stop")];
     assert_eq!(decisions(&until_stop, steps), vec![Ok(("go", ZERO)), Err(Done("stop"))]);
 }

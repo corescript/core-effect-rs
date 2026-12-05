@@ -5,6 +5,11 @@
 //! on fibers of the [`effect_rt`] runtime, which owns every execution semantic: interruption,
 //! supervision, finalizers, and scheduling. This crate adds only types.
 //!
+//! Import [`prelude`] to use [`Effectful`], the shared combinator contract for [`Effect`],
+//! [`ScopedEffect`], and application-defined effect types. Composing either scope kind with a
+//! scoped computation preserves its scope requirement. Only an explicitly closed or provided
+//! scope makes that computation runnable.
+//!
 //! ```
 //! use std::sync::Arc;
 //! use effect_std::prelude::*;
@@ -31,7 +36,7 @@
 //!
 //! Macros write the plumbing: [`effect!`] and [`#[effect_fn]`](effect_fn) build effects from
 //! sequential code that runs effects with [`yield_!`], [`#[service]`](service) declares a service,
-//! and [`#[environment]`](environment), [`merge_layers!`], [`provide_service!`], and
+//! and [`#[layer]`](layer), [`merge_layers!`], [`provide_service!`], and
 //! [`provide!`] combine and provide layers.
 //!
 //! ```
@@ -62,6 +67,7 @@ mod cause;
 mod context;
 mod convert;
 mod effect;
+mod effectful;
 mod exit;
 mod fiber;
 mod generator;
@@ -76,18 +82,21 @@ pub mod references;
 mod requirements;
 mod schedule;
 mod scope;
+mod scope_kind;
 mod scoped;
 mod supervision;
+mod worker;
 
 pub use cause::{Cause, CauseAnnotations, Done, Reason};
 pub use context::{Context, Reference};
 pub use effect::{Effect, Restore, Resume, RunError, TimeoutError};
-pub use effect_macros::{effect_fn, environment, service};
+pub use effect_macros::{effect_fn, layer, service};
 pub use effect_rt::MemoMap;
 pub use effect_rt::{
     Concurrency, Defect, FiberId, ForkInterruptibility, ForkOptions, QueueStrategy,
     TypeMismatchDefect,
 };
+pub use effectful::Effectful;
 pub use exit::Exit;
 pub use fiber::{Fiber, InterruptHandle, SharedFiber};
 pub use generator::{YieldEffect, Yielder};
@@ -106,8 +115,10 @@ pub use schedule::{
     ScheduleStep,
 };
 pub use scope::{CloseableScope, ExecutionStrategy, Scope};
+pub use scope_kind::{CombineScope, ScopeKind, Scoped, Unscoped};
 pub use scoped::{ScopedEffect, ScopedYielder};
-pub use supervision::{FiberHandle, FiberMap, FiberSet};
+pub use supervision::{FiberHandle, FiberMap, FiberSet, RunPolicy};
+pub use worker::Worker;
 
 /// The low-level runtime this crate projects, for interop with erased effects.
 pub use effect_rt as runtime;

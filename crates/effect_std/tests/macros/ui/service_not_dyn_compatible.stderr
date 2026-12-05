@@ -1,0 +1,54 @@
+error[E0038]: the trait `Codec` is not dyn compatible
+ --> tests/macros/ui/service_not_dyn_compatible.rs:4:7
+  |
+4 | trait Codec: Send + Sync {
+  |       ^^^^^ `Codec` is not dyn compatible
+  |
+note: for a trait to be dyn compatible it needs to allow building a vtable
+      for more information, visit <https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility>
+ --> tests/macros/ui/service_not_dyn_compatible.rs:5:8
+  |
+4 | trait Codec: Send + Sync {
+  |       ----- this trait is not dyn compatible...
+5 |     fn decode<T: Default>(&self, bytes: &[u8]) -> T;
+  |        ^^^^^^ ...because method `decode` has generic type parameters
+  = help: consider moving `decode` to another trait
+
+error[E0038]: the trait `Codec` is not dyn compatible
+ --> tests/macros/ui/service_not_dyn_compatible.rs:3:1
+  |
+3 | #[service]
+  | ^^^^^^^^^^ `Codec` is not dyn compatible
+  |
+note: for a trait to be dyn compatible it needs to allow building a vtable
+      for more information, visit <https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility>
+ --> tests/macros/ui/service_not_dyn_compatible.rs:5:8
+  |
+4 | trait Codec: Send + Sync {
+  |       ----- this trait is not dyn compatible...
+5 |     fn decode<T: Default>(&self, bytes: &[u8]) -> T;
+  |        ^^^^^^ ...because method `decode` has generic type parameters
+  = help: consider moving `decode` to another trait
+  = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0038]: the trait `Codec` is not dyn compatible
+ --> tests/macros/ui/service_not_dyn_compatible.rs:3:1
+  |
+3 | #[service]
+  | ^^^^^^^^^^ `Codec` is not dyn compatible
+  |
+note: for a trait to be dyn compatible it needs to allow building a vtable
+      for more information, visit <https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility>
+ --> tests/macros/ui/service_not_dyn_compatible.rs:5:8
+  |
+4 | trait Codec: Send + Sync {
+  |       ----- this trait is not dyn compatible...
+5 |     fn decode<T: Default>(&self, bytes: &[u8]) -> T;
+  |        ^^^^^^ ...because method `decode` has generic type parameters
+  = help: consider moving `decode` to another trait
+  = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: you might have meant to use `Self` to refer to the implementing type
+  |
+3 - #[service]
+3 + Self
+  |

@@ -4,7 +4,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use effect_rt::{GenSlot, GenYield, RawEffect, RawExit, RawFailure, RawValue};
+use effect_rt::{
+    Effect as RawEffect, Exit as RawExit, Failure as RawFailure, GenSlot, GenYield,
+    Value as RawValue,
+};
 
 use crate::effect::Effect;
 use crate::requirements::{Has, Service};
@@ -14,7 +17,7 @@ use crate::requirements::{Has, Service};
 /// Each yield runs an effect on the generator's fiber and resumes with its value; a failure ends
 /// the generator with that failure, dropping its locals. Every effect yielded must share the
 /// generator's failure type `E` and environment `R`: convert others with
-/// [`map_error`](Effect::map_error) and [`widen`](Effect::widen).
+/// [`map_error`](crate::Effectful::map_error) and [`widen`](crate::Effectful::widen).
 pub struct Yielder<E, R> {
     slot: GenSlot,
     _marker: PhantomData<fn(&R) -> E>,
@@ -23,14 +26,18 @@ pub struct Yielder<E, R> {
 impl<E, R> Yielder<E, R>
 where
     E: Send + Sync + 'static,
+    R: 'static,
 {
     /// Runs `effect` and resumes with its value.
-    pub fn run<A: Send + 'static>(&self, effect: Effect<A, E, R>) -> YieldEffect<A> {
+    pub fn run<Eff: crate::Effectful<Failure = E, Requirements = R, Scope = crate::Unscoped>>(
+        &self,
+        effect: Eff,
+    ) -> YieldEffect<Eff::Success> {
         YieldEffect { inner: self.slot.yield_effect(effect.into_raw()), _marker: PhantomData }
     }
 
     /// Resumes with the service `S` from the environment.
-    pub fn service<S: Service>(&self) -> YieldEffect<Arc<S>>
+    pub fn service<S: Service + ?Sized>(&self) -> YieldEffect<Arc<S>>
     where
         R: Has<S>,
     {
@@ -95,7 +102,7 @@ where
     /// `gen`, so this is `generator` where Effect says `gen`.
     ///
     /// ```
-    /// use effect_std::Effect;
+    /// use effect_std::{Effect, Effectful};
     ///
     /// # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
     /// let total: Effect<u32, String> = Effect::generator(|y| async move {
@@ -109,7 +116,6 @@ where
     /// assert_eq!(total.run().await.ok(), Some(42));
     /// # });
     /// ```
-    #[must_use]
     pub fn generator<F, Fut>(f: F) -> Self
     where
         F: Fn(Yielder<E, R>) -> Fut + Send + Sync + 'static,

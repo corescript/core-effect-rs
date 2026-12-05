@@ -24,6 +24,8 @@ core_effect = { version = "0.1", features = ["testing"] }
 
 Libraries that want a minimal dependency graph can depend on `effect_std` or `effect_rt` directly.
 
+Import `core_effect::prelude::*` for `Effectful`, trait services, resource scopes, and `Worker`. From the workspace checkout, run `mise run cart-demo` to exercise the public API in a cart application; `mise run cart-demo:test` checks its domain effects with virtual time.
+
 ## License
 
 MIT. See [LICENSE](https://github.com/corescript/core-effect-rs/blob/main/LICENSE).

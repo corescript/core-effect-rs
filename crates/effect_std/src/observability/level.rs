@@ -4,7 +4,8 @@ use std::fmt;
 ///
 /// [`LogLevel::All`] and [`LogLevel::None`] bound the order for
 /// [`MinimumLogLevel`](crate::references::MinimumLogLevel): `All` lets every entry through and
-/// `None` drops every entry. No logging effect logs at either.
+/// `None` drops every entry. No logging effect logs at either. The default level is
+/// [`LogLevel::Info`], the level [`Effect::log`](crate::Effect::log) logs at.
 ///
 /// ```
 /// use effect_std::LogLevel;
@@ -12,8 +13,9 @@ use std::fmt;
 /// assert!(LogLevel::Error > LogLevel::Warning);
 /// assert!(LogLevel::All < LogLevel::Trace && LogLevel::Fatal < LogLevel::None);
 /// assert_eq!(LogLevel::Warning.to_string(), "WARN");
+/// assert_eq!(LogLevel::default(), LogLevel::Info);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LogLevel {
     /// Below every level; as the minimum, nothing is dropped.
     All,
@@ -22,6 +24,7 @@ pub enum LogLevel {
     /// Diagnostic detail for developers.
     Debug,
     /// Normal operation worth recording; [`Effect::log`](crate::Effect::log) logs at this level.
+    #[default]
     Info,
     /// Something unexpected the program handled.
     Warning,

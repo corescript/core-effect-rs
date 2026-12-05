@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use effect_std::{Cause, Effect, Exit, LogLevel, LogMessage, RunError};
+use effect_std::{Cause, Effect, Effectful, Exit, LogLevel, LogMessage, RunError};
 
 use crate::support::{Observed, Plain, on_child, start};
 
@@ -91,5 +91,5 @@ async fn a_panicking_logger_is_a_defect_of_the_logging_fiber() {
         Effect::<(), _>::log("hello").provide_context(context).exit();
 
     let exit = logging.run().await.ok();
-    assert!(exit.is_some_and(|exit| exit.has_dies()));
+    assert!(exit.is_some_and(|exit| exit.has_defect()));
 }

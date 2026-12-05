@@ -1,52 +1,52 @@
-use crate::cause::{RawCause, RawFailure};
+use crate::cause::{Cause, Failure};
 use crate::defect::Defect;
 use crate::fiber_id::FiberId;
-use crate::value::RawValue;
+use crate::value::Value;
 
 /// How an effect ended: a success value or a failure cause.
 #[derive(Debug)]
-pub enum RawExit {
+pub enum Exit {
     /// The effect succeeded with this value.
-    Success(RawValue),
+    Success(Value),
     /// The effect failed for these reasons.
-    Failure(RawCause),
+    Failure(Cause),
 }
 
-impl RawExit {
+impl Exit {
     /// Success with `value`.
     #[must_use]
-    pub fn succeed(value: RawValue) -> Self {
+    pub fn succeed(value: Value) -> Self {
         Self::Success(value)
     }
 
     /// Success with `()`.
     #[must_use]
     pub fn unit() -> Self {
-        Self::Success(RawValue::unit())
+        Self::Success(Value::unit())
     }
 
     /// A typed failure.
     #[must_use]
-    pub fn fail(failure: RawFailure) -> Self {
-        Self::Failure(RawCause::fail(failure))
+    pub fn fail(failure: Failure) -> Self {
+        Self::Failure(Cause::fail(failure))
     }
 
     /// Failure with `cause`.
     #[must_use]
-    pub fn fail_cause(cause: RawCause) -> Self {
+    pub fn fail_cause(cause: Cause) -> Self {
         Self::Failure(cause)
     }
 
     /// Failure with a defect.
     #[must_use]
     pub fn die(defect: Defect) -> Self {
-        Self::Failure(RawCause::die(defect))
+        Self::Failure(Cause::die(defect))
     }
 
     /// Failure by interruption.
     #[must_use]
     pub fn interrupt(fiber_id: Option<FiberId>) -> Self {
-        Self::Failure(RawCause::interrupt(fiber_id))
+        Self::Failure(Cause::interrupt(fiber_id))
     }
 
     /// Whether the effect succeeded.
@@ -63,7 +63,7 @@ impl RawExit {
 
     /// The failure cause, if the effect failed.
     #[must_use]
-    pub fn cause(&self) -> Option<&RawCause> {
+    pub fn cause(&self) -> Option<&Cause> {
         match self {
             Self::Success(_) => None,
             Self::Failure(cause) => Some(cause),
@@ -82,16 +82,16 @@ impl RawExit {
 }
 
 /// An exit without its values, which can be shared between threads and turned back into a
-/// [`RawExit`] for each observer.
+/// [`Exit`] for each observer.
 #[derive(Debug, Clone)]
-pub(crate) struct ErasedExit(Option<RawCause>);
+pub(crate) struct ErasedExit(Option<Cause>);
 
 impl ErasedExit {
-    pub(crate) fn of(exit: &RawExit) -> Self {
-        Self(exit.cause().map(RawCause::erase_failures))
+    pub(crate) fn of(exit: &Exit) -> Self {
+        Self(exit.cause().map(Cause::erase_failures))
     }
 
-    pub(crate) fn to_exit(&self) -> RawExit {
-        self.0.clone().map_or_else(RawExit::unit, RawExit::Failure)
+    pub(crate) fn to_exit(&self) -> Exit {
+        self.0.clone().map_or_else(Exit::unit, Exit::Failure)
     }
 }

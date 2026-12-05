@@ -61,11 +61,11 @@ impl Reference for CurrentConcurrency {
     }
 }
 
-/// The context key of the memo map nested `Effect::provide` calls share.
+/// The context key of the memo map nested `Effectful::provide` calls share.
 pub(crate) const CURRENT_MEMO_MAP: &str = "effect/CurrentMemoMap";
 
 /// The memo map layers are shared through; a context without one gets a new map at each
-/// `Effect::provide`.
+/// `Effectful::provide`.
 #[derive(Debug, Clone, Copy)]
 pub struct CurrentMemoMap;
 
@@ -106,7 +106,7 @@ impl Reference for MinimumLogLevel {
 }
 
 /// The annotations every logged entry carries, by key; default none. Set them with
-/// [`Effect::annotate_logs`](crate::Effect::annotate_logs).
+/// [`Effectful::annotate_logs`](crate::Effectful::annotate_logs).
 #[derive(Debug, Clone, Copy)]
 pub struct CurrentLogAnnotations;
 
@@ -120,7 +120,7 @@ impl Reference for CurrentLogAnnotations {
 }
 
 /// The log spans every logged entry carries, innermost first; default none. Open them with
-/// [`Effect::with_log_span`](crate::Effect::with_log_span).
+/// [`Effectful::with_log_span`](crate::Effectful::with_log_span).
 #[derive(Debug, Clone, Copy)]
 pub struct CurrentLogSpans;
 
@@ -133,7 +133,7 @@ impl Reference for CurrentLogSpans {
     }
 }
 
-/// The [`Tracer`](crate::Tracer) that observes [`Effect::with_span`](crate::Effect::with_span)
+/// The [`Tracer`](crate::Tracer) that observes [`Effectful::with_span`](crate::Effectful::with_span)
 /// spans; default [`NoopTracer`].
 #[derive(Debug, Clone, Copy)]
 pub struct Tracer;

@@ -137,6 +137,8 @@ impl fmt::Display for TypeMismatchDefect {
     }
 }
 
+impl Error for TypeMismatchDefect {}
+
 /// Payload of the defect raised when a generator awaits a future that is not an effect yield.
 ///
 /// Inside a generator, every `.await` must be a yield of an effect; a plain future suspends the
@@ -150,6 +152,8 @@ impl fmt::Display for RawAwaitInsideEffectGenDefect {
     }
 }
 
+impl Error for RawAwaitInsideEffectGenDefect {}
+
 /// Payload of the defect raised when a synchronous run reaches an asynchronous operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct AsyncInRunSyncDefect;
@@ -159,6 +163,8 @@ impl fmt::Display for AsyncInRunSyncDefect {
         f.write_str("a synchronous run reached an asynchronous operation")
     }
 }
+
+impl Error for AsyncInRunSyncDefect {}
 
 #[cfg(test)]
 mod tests {

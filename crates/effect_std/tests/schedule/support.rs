@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use effect_std::runtime::{BoxFuture, Clock, Random};
-use effect_std::{Context, Schedule, ScheduleDecision, references};
+use effect_std::{Context, Effectful, Schedule, ScheduleDecision, references};
 use tokio::sync::watch;
 
 /// How long a test waits for something that must happen before deciding it never will.

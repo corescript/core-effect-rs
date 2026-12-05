@@ -3,10 +3,12 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use effect_rt::{GenSlot, RawContext, RawEffect, RawExit, RawFailure, RawFiber, RawValue};
+use effect_rt::{
+    Context as RawContext, Effect as RawEffect, Exit as RawExit, Failure as RawFailure,
+    Fiber as RawFiber, GenSlot, Value as RawValue,
+};
 
-use crate::cause::Cause;
-use crate::convert::{fail_once, succeed_once, typed, typed_cause};
+use crate::convert::{succeed_once, typed};
 use crate::effect::{Effect, Variance};
 use crate::exit::Exit;
 use crate::fiber::Fiber;
@@ -21,6 +23,12 @@ mod resources;
 /// The scope requirement is orthogonal to `R`: [`Effect::scoped`] opens a scope, runs the scoped
 /// effect, and closes the scope with its exit, leaving every service requirement of `R` in
 /// place. Any [`Effect`] converts into a `ScopedEffect` with `From`.
+///
+/// [`Effectful`](crate::Effectful) supplies the same combinators as for unscoped effects.
+/// Mixed sequencing promotes to `ScopedEffect`; mapping, recovery, retries, timeouts, and
+/// service provision never remove the scope requirement. Explicitly use [`Effect::scoped`]
+/// or [`ScopedEffect::provide_scope`] before running.
+#[must_use = "scoped effects do nothing until run inside a scope"]
 pub struct ScopedEffect<A, E = Infallible, R = crate::NoRequirements> {
     raw: RawEffect,
     _marker: Variance<A, E, R>,
@@ -32,9 +40,14 @@ impl<A, E, R> ScopedEffect<A, E, R> {
     }
 
     /// The erased effect; it reads its scope from the `effect/Scope` service.
-    #[must_use]
     pub fn into_raw(self) -> RawEffect {
         self.raw
+    }
+
+    /// Borrows the erased computation for runtime interop.
+    #[must_use = "the returned runtime computation is borrowed for interop"]
+    pub fn as_raw(&self) -> &RawEffect {
+        &self.raw
     }
 }
 
@@ -50,55 +63,20 @@ where
     E: Send + Sync + 'static,
     R: 'static,
 {
+    /// Checks erased successes and failures while retaining the enclosing scope requirement.
+    pub fn from_raw(raw: RawEffect) -> Self {
+        Self::from_raw_unchecked(Effect::<A, E, R>::from_raw(raw).into_raw())
+    }
+
     /// Runs the scoped effect with what it acquires added to `scope`, which stays open after the
     /// effect ends: closing it is up to the caller.
-    #[must_use]
     pub fn provide_scope(self, scope: &Scope) -> Effect<A, E, R> {
         let context = RawContext::empty().insert(Scope::ID, scope.clone().into_context_entry());
         Effect::from_raw_unchecked(self.raw.provide_context(context))
     }
 
-    /// Transforms the success value with `f`.
-    #[must_use]
-    pub fn map<B: Send + 'static>(
-        self,
-        f: impl Fn(A) -> B + Send + Sync + 'static,
-    ) -> ScopedEffect<B, E, R> {
-        ScopedEffect::from_raw_unchecked(
-            self.raw.flat_map(typed(move |value: A| succeed_once(f(value)))),
-        )
-    }
-
-    /// Runs `self`, then the scoped effect `f` builds from its value, in the same scope.
-    #[must_use]
-    pub fn flat_map<B: Send + 'static>(
-        self,
-        f: impl Fn(A) -> ScopedEffect<B, E, R> + Send + Sync + 'static,
-    ) -> ScopedEffect<B, E, R> {
-        ScopedEffect::from_raw_unchecked(self.raw.flat_map(typed(move |value: A| f(value).raw)))
-    }
-
-    /// Runs `self`, then `that`, keeping the value of `that`.
-    #[must_use]
-    pub fn zip_right<B>(self, that: ScopedEffect<B, E, R>) -> ScopedEffect<B, E, R> {
-        ScopedEffect::from_raw_unchecked(self.raw.zip_right(that.raw))
-    }
-
-    /// Transforms every typed failure with `f`.
-    #[must_use]
-    pub fn map_error<E2: Send + Sync + 'static>(
-        self,
-        f: impl Fn(E) -> E2 + Send + Sync + 'static,
-    ) -> ScopedEffect<A, E2, R> {
-        ScopedEffect::from_raw_unchecked(
-            self.raw
-                .catch_cause(typed_cause(move |cause: Cause<E>| fail_once(cause.map_error(&f)))),
-        )
-    }
-
     /// Builds a scoped effect from sequential Rust code, as [`Effect::generator`] does; the
     /// [`ScopedYielder`] also yields scoped effects, which acquire into the same scope.
-    #[must_use]
     pub fn generator<F, Fut>(f: F) -> Self
     where
         F: Fn(ScopedYielder<E, R>) -> Fut + Send + Sync + 'static,
@@ -122,14 +100,12 @@ where
     R: 'static,
 {
     /// Succeeds with the scope the effect runs in.
-    #[must_use]
     pub fn scope() -> ScopedEffect<Scope, E, R> {
         ScopedEffect::from_raw_unchecked(current_scope(succeed_once))
     }
 
     /// Registers `finalizer` on the current scope; it runs with this fiber's context when the
     /// scope closes.
-    #[must_use]
     pub fn add_finalizer<X>(finalizer: Effect<X, Infallible, R>) -> Self {
         let finalizer = finalizer.into_raw();
         Self::add_finalizer_exit(move |_| {
@@ -139,7 +115,6 @@ where
 
     /// Registers the finalizer `f` builds from how the scope closed; it runs with this fiber's
     /// context.
-    #[must_use]
     pub fn add_finalizer_exit<X>(
         f: impl Fn(&Exit<(), ()>) -> Effect<X, Infallible, R> + Send + Sync + 'static,
     ) -> Self {
@@ -162,8 +137,8 @@ where
 pub(crate) fn current_scope(
     next: impl Fn(Scope) -> RawEffect + Send + Sync + 'static,
 ) -> RawEffect {
-    RawEffect::with_fiber(move |fiber| match fiber.context().get_as::<Scope>(Scope::ID) {
-        Some(scope) => next(Scope::clone(&scope)),
+    RawEffect::with_fiber(move |fiber| match Scope::from_context(&fiber.context()) {
+        Some(scope) => next(scope),
         None => RawEffect::die(effect_rt::Defect::new("a scoped effect ran without a scope")),
     })
 }
@@ -197,17 +172,23 @@ where
     R: 'static,
 {
     /// Runs `effect` and resumes with its value.
-    pub fn run<A: Send + 'static>(&self, effect: Effect<A, E, R>) -> YieldEffect<A> {
+    pub fn run<Eff: crate::Effectful<Failure = E, Requirements = R>>(
+        &self,
+        effect: Eff,
+    ) -> YieldEffect<Eff::Success> {
         YieldEffect::new(self.slot.yield_effect(effect.into_raw()))
     }
 
     /// Runs `scoped` in the generator's scope and resumes with its value.
-    pub fn scoped<A: Send + 'static>(&self, scoped: ScopedEffect<A, E, R>) -> YieldEffect<A> {
-        YieldEffect::new(self.slot.yield_effect(scoped.raw))
+    pub fn scoped<Eff: crate::Effectful<Failure = E, Requirements = R, Scope = crate::Scoped>>(
+        &self,
+        scoped: Eff,
+    ) -> YieldEffect<Eff::Success> {
+        YieldEffect::new(self.slot.yield_effect(scoped.into_raw()))
     }
 
     /// Resumes with the service `S` from the environment.
-    pub fn service<S: Service>(&self) -> YieldEffect<Arc<S>>
+    pub fn service<S: Service + ?Sized>(&self) -> YieldEffect<Arc<S>>
     where
         R: Has<S>,
     {

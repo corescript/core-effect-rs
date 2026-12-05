@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 
-use crate::effect::RawEffect;
-use crate::exit::RawExit;
+use crate::effect::Effect;
+use crate::exit::Exit;
 use crate::sync::lock;
 
 /// An effect that ends with the exit `attempt` claims, waiting until it claims one.
@@ -15,10 +15,10 @@ use crate::sync::lock;
 /// verdict — in the same step. The fiber waits, interruptibly, between attempts, retrying after
 /// every [`Notify::notify_waiters`] on the [`Notify`] `signal` selects. See [`or_wait`] for why
 /// interruption never drops what was claimed.
-pub(crate) fn claim<S, F>(shared: &Arc<S>, signal: fn(&S) -> &Notify, attempt: F) -> RawEffect
+pub(crate) fn claim<S, F>(shared: &Arc<S>, signal: fn(&S) -> &Notify, attempt: F) -> Effect
 where
     S: Send + Sync + 'static,
-    F: Fn(&S) -> Option<RawExit> + Send + Sync + 'static,
+    F: Fn(&S) -> Option<Exit> + Send + Sync + 'static,
 {
     let (shared, attempt) = (Arc::clone(shared), Arc::new(attempt));
     let (first, first_attempt) = (Arc::clone(&shared), Arc::clone(&attempt));
@@ -36,17 +36,17 @@ where
 /// its result, like the value of an effect it yields, reaches the caller without an interruption
 /// check in between: whatever `attempt` or `wait` claims, the caller receives.
 pub(crate) fn or_wait(
-    attempt: impl Fn() -> Option<RawExit> + Send + Sync + 'static,
-    wait: impl Fn() -> RawEffect + Send + Sync + 'static,
-) -> RawEffect {
+    attempt: impl Fn() -> Option<Exit> + Send + Sync + 'static,
+    wait: impl Fn() -> Effect + Send + Sync + 'static,
+) -> Effect {
     let (attempt, wait) = (Arc::new(attempt), Arc::new(wait));
-    RawEffect::generator(move |slot| {
+    Effect::generator(move |slot| {
         let (attempt, wait) = (Arc::clone(&attempt), Arc::clone(&wait));
         async move {
             if let Some(exit) = attempt() {
                 return exit;
             }
-            RawExit::Success(slot.yield_effect(wait()).await)
+            Exit::Success(slot.yield_effect(wait()).await)
         }
     })
 }
@@ -54,12 +54,12 @@ pub(crate) fn or_wait(
 /// An asynchronous effect that waits until `attempt` claims an exit. The claim happens inside
 /// the future's poll, which the run loop reports at once, so an interrupted fiber drops the
 /// future before it claims anything.
-pub(crate) fn wait<S, F>(shared: Arc<S>, signal: fn(&S) -> &Notify, attempt: Arc<F>) -> RawEffect
+pub(crate) fn wait<S, F>(shared: Arc<S>, signal: fn(&S) -> &Notify, attempt: Arc<F>) -> Effect
 where
     S: Send + Sync + 'static,
-    F: Fn(&S) -> Option<RawExit> + Send + Sync + 'static,
+    F: Fn(&S) -> Option<Exit> + Send + Sync + 'static,
 {
-    RawEffect::from_future(move || {
+    Effect::from_future(move || {
         let (shared, attempt) = (Arc::clone(&shared), Arc::clone(&attempt));
         async move { wait_until(signal(&shared), || attempt(&shared)).await }
     })

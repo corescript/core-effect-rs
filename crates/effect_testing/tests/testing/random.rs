@@ -1,6 +1,7 @@
 use std::convert::Infallible;
+use std::sync::Arc;
 
-use effect_std::Effect;
+use effect_std::{Context, Effect, Effectful, Layer, references};
 use effect_testing::{TestRandom, run_effect_test};
 
 fn draws(count: usize) -> Effect<Vec<u64>, Infallible> {
@@ -37,4 +38,21 @@ fn fed_floats_and_booleans_are_drawn_in_order() {
         .zip(Effect::random_bool().zip(Effect::random_bool()));
 
     assert_eq!(run_effect_test(program), ((0.25, 0.75), (true, false)));
+}
+
+#[test]
+fn values_fed_without_an_effect_come_first() {
+    let random = TestRandom::new(7);
+    random.feed_u64s_sync([10, 20]);
+    random.feed_f64s_sync([0.5]);
+    random.feed_bools_sync([true]);
+    let installed = Layer::succeed_context(
+        Context::empty().with_reference::<references::Random>(Arc::new(random)),
+    );
+    let program: Effect<_, Infallible> = Effect::random_u64()
+        .zip(Effect::random_u64())
+        .zip(Effect::random_f64().zip(Effect::random_bool()))
+        .provide(installed);
+
+    assert_eq!(run_effect_test(program), ((10, 20), (0.5, true)));
 }

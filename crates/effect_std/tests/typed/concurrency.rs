@@ -2,7 +2,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use effect_std::{Concurrency, Effect, NoRequirements, RunError, TimeoutError};
+use effect_std::{Concurrency, Effect, Effectful, NoRequirements, RunError, TimeoutError};
 use tokio::sync::Barrier;
 
 use crate::support::{Gate, Log, PATIENCE, entries, record};
@@ -53,7 +53,7 @@ async fn race_succeeds_with_the_first_success() {
 async fn timeouts_interrupt_effects_that_take_too_long() {
     let stuck = || Plain::<u8, TimeoutError>::never();
 
-    assert_eq!(stuck().timeout_option(Duration::from_millis(5)).run().await.ok(), Some(None));
+    assert_eq!(stuck().timeout_opt(Duration::from_millis(5)).run().await.ok(), Some(None));
     assert!(matches!(
         stuck().timeout(Duration::from_millis(5)).run().await,
         Err(RunError::Fail(TimeoutError))

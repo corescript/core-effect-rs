@@ -5,17 +5,17 @@ use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use tokio::sync::Notify;
 
-use crate::cause::RawCause;
-use crate::context::RawContext;
+use crate::cause::Cause;
+use crate::context::Context;
 use crate::defect::Defect;
-use crate::effect::{AsyncStart, RawEffect};
-use crate::exit::RawExit;
+use crate::effect::{AsyncStart, Effect};
+use crate::exit::Exit;
 use crate::fiber_id::FiberId;
 use crate::sync::lock;
-use crate::value::RawValue;
+use crate::value::Value;
 
 tokio::task_local! {
-    pub(crate) static CURRENT_FIBER: Arc<RawFiber>;
+    pub(crate) static CURRENT_FIBER: Arc<Fiber>;
 }
 
 /// The identifier of the fiber running the current task, if any.
@@ -61,25 +61,25 @@ impl Signal {
 
 /// A running or finished fiber: a lightweight thread of effect execution on a Tokio task.
 ///
-/// Interruption is cooperative: [`RawFiber::interrupt_fork`] asks the fiber to stop, and the
+/// Interruption is cooperative: [`Fiber::interrupt_fork`] asks the fiber to stop, and the
 /// fiber honors it at its next interruptible point after running the finalizers in scope. It
 /// never aborts the fiber's Tokio task.
-pub struct RawFiber {
+pub struct Fiber {
     id: FiberId,
-    context: RwLock<RawContext>,
-    parent: Option<Weak<RawFiber>>,
+    context: RwLock<Context>,
+    parent: Option<Weak<Fiber>>,
     interrupt: Signal,
     interruptors: Mutex<Vec<Option<FiberId>>>,
-    children: Mutex<HashMap<FiberId, Arc<RawFiber>>>,
+    children: Mutex<HashMap<FiberId, Arc<Fiber>>>,
     done: Signal,
-    exit: Mutex<Option<RawExit>>,
-    outcome: Mutex<Option<RawExit>>,
+    exit: Mutex<Option<Exit>>,
+    outcome: Mutex<Option<Exit>>,
     /// Observers to call on completion; `None` once they have been called.
     observers: Mutex<Option<Vec<Observer>>>,
 }
 
-impl RawFiber {
-    pub(crate) fn new(context: RawContext, parent: Option<&Arc<RawFiber>>) -> Arc<Self> {
+impl Fiber {
+    pub(crate) fn new(context: Context, parent: Option<&Arc<Fiber>>) -> Arc<Self> {
         Arc::new(Self {
             id: FiberId::next(),
             context: RwLock::new(context),
@@ -96,8 +96,13 @@ impl RawFiber {
 
     /// A fiber that never ran, already interrupted by `by`.
     pub(crate) fn interrupted(by: Option<FiberId>) -> Arc<Self> {
-        let fiber = Self::new(RawContext::empty(), None);
-        fiber.complete(RawExit::interrupt(by));
+        Self::finished(Exit::interrupt(by))
+    }
+
+    /// A fiber that never ran, already finished with `exit`.
+    pub(crate) fn finished(exit: Exit) -> Arc<Self> {
+        let fiber = Self::new(Context::empty(), None);
+        fiber.complete(exit);
         fiber
     }
 
@@ -109,11 +114,11 @@ impl RawFiber {
 
     /// A snapshot of the fiber's current context.
     #[must_use]
-    pub fn context(&self) -> RawContext {
+    pub fn context(&self) -> Context {
         self.context.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
-    pub(crate) fn set_context(&self, context: RawContext) {
+    pub(crate) fn set_context(&self, context: Context) {
         *self.context.write().unwrap_or_else(std::sync::PoisonError::into_inner) = context;
     }
 
@@ -143,10 +148,10 @@ impl RawFiber {
         self.interrupt.wait().await;
     }
 
-    pub(crate) fn interrupt_cause(&self) -> RawCause {
+    pub(crate) fn interrupt_cause(&self) -> Cause {
         lock(&self.interruptors)
             .iter()
-            .fold(RawCause::empty(), |cause, by| cause.combine(RawCause::interrupt(*by)))
+            .fold(Cause::empty(), |cause, by| cause.combine(Cause::interrupt(*by)))
     }
 
     /// Waits until the fiber has finished.
@@ -156,27 +161,26 @@ impl RawFiber {
 
     /// Moves the fiber's exit out, once it has finished; later calls return `None`.
     #[must_use]
-    pub fn take_exit(&self) -> Option<RawExit> {
+    pub fn take_exit(&self) -> Option<Exit> {
         lock(&self.exit).take()
     }
 
     /// What the fiber's exit was, without its values, once it has finished.
     #[must_use]
-    pub fn poll_exit(&self) -> Option<RawExit> {
-        lock(&self.outcome).as_ref().map(RawExit::erased)
+    pub fn poll(&self) -> Option<Exit> {
+        lock(&self.outcome).as_ref().map(Exit::erased)
     }
 
-    /// Waits, interruptibly, for the fiber to finish, then succeeds with its [`RawExit`].
-    #[must_use]
-    pub fn await_exit(self: &Arc<Self>) -> RawEffect {
+    /// Waits, interruptibly, for the fiber to finish, then succeeds with its [`Exit`].
+    pub fn await_exit(self: &Arc<Self>) -> Effect {
         let fiber = Arc::clone(self);
-        RawEffect::async_with(move |_| {
+        Effect::async_with(move |_| {
             let fiber = Arc::clone(&fiber);
             AsyncStart::new(async move {
                 fiber.wait().await;
                 match fiber.take_exit() {
-                    Some(exit) => RawExit::Success(RawValue::owned(exit)),
-                    None => RawExit::die(Defect::new(format!(
+                    Some(exit) => Exit::Success(Value::owned(exit)),
+                    None => Exit::die(Defect::new(format!(
                         "the exit of fiber {} was already taken",
                         fiber.id
                     ))),
@@ -186,34 +190,32 @@ impl RawFiber {
     }
 
     /// Waits for the fiber, then ends with its exit: its value or its failure.
-    #[must_use]
-    pub fn join(self: &Arc<Self>) -> RawEffect {
-        self.await_exit().flat_map(|exit| match exit.take::<RawExit>() {
-            Ok(exit) => RawEffect::once(exit),
-            Err(defect) => RawEffect::die(defect),
+    pub fn join(self: &Arc<Self>) -> Effect {
+        self.await_exit().flat_map(|exit| match exit.take::<Exit>() {
+            Ok(exit) => Effect::once(exit),
+            Err(defect) => Effect::die(defect),
         })
     }
 
     /// Interrupts the fiber on behalf of the running fiber, then waits for it and succeeds with
-    /// its [`RawExit`].
-    #[must_use]
-    pub fn interrupt(self: &Arc<Self>) -> RawEffect {
+    /// its [`Exit`].
+    pub fn interrupt(self: &Arc<Self>) -> Effect {
         let fiber = Arc::clone(self);
-        RawEffect::with_fiber(move |current| {
+        Effect::with_fiber(move |current| {
             fiber.interrupt_fork(Some(current.id()));
             fiber.await_exit()
         })
     }
 
-    pub(crate) fn add_child(&self, child: &Arc<RawFiber>) {
+    pub(crate) fn add_child(&self, child: &Arc<Fiber>) {
         lock(&self.children).insert(child.id, Arc::clone(child));
     }
 
-    pub(crate) fn take_children(&self) -> Vec<Arc<RawFiber>> {
+    pub(crate) fn take_children(&self) -> Vec<Arc<Fiber>> {
         lock(&self.children).drain().map(|(_, child)| child).collect()
     }
 
-    pub(crate) fn complete(&self, exit: RawExit) {
+    pub(crate) fn complete(&self, exit: Exit) {
         *lock(&self.outcome) = Some(exit.erased());
         *lock(&self.exit) = Some(exit);
         if let Some(parent) = self.parent.as_ref().and_then(Weak::upgrade) {
@@ -241,23 +243,23 @@ impl RawFiber {
     }
 
     /// Calls `f` with the fiber's exit, if it has finished and no one has taken it.
-    pub(crate) fn peek_exit<T>(&self, f: impl FnOnce(Option<&RawExit>) -> T) -> T {
+    pub(crate) fn peek_exit<T>(&self, f: impl FnOnce(Option<&Exit>) -> T) -> T {
         f(lock(&self.exit).as_ref())
     }
 }
 
-impl fmt::Debug for RawFiber {
+impl fmt::Debug for Fiber {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RawFiber")
+        f.debug_struct("Fiber")
             .field("id", &self.id)
             .field("done", &self.is_done())
             .finish_non_exhaustive()
     }
 }
 
-/// The fiber an effect is running on, as [`RawEffect::with_fiber`] sees it.
+/// The fiber an effect is running on, as [`Effect::with_fiber`] sees it.
 pub struct CurrentFiber<'a> {
-    pub(crate) fiber: &'a Arc<RawFiber>,
+    pub(crate) fiber: &'a Arc<Fiber>,
     pub(crate) interruptible: bool,
 }
 
@@ -270,7 +272,7 @@ impl CurrentFiber<'_> {
 
     /// The fiber's current context.
     #[must_use]
-    pub fn context(&self) -> RawContext {
+    pub fn context(&self) -> Context {
         self.fiber.context()
     }
 
@@ -282,7 +284,7 @@ impl CurrentFiber<'_> {
 
     /// The fiber itself, to fork children of or to interrupt.
     #[must_use]
-    pub fn fiber(&self) -> &Arc<RawFiber> {
+    pub fn fiber(&self) -> &Arc<Fiber> {
         self.fiber
     }
 }

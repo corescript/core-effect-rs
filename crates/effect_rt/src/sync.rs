@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 
 use crate::defect::Defect;
-use crate::exit::RawExit;
+use crate::exit::Exit;
 
 /// A boxed, sendable future, the shape the runtime stores and spawns.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -24,23 +24,23 @@ pub(crate) fn catch<T>(user_code: impl FnOnce() -> T) -> Result<T, Defect> {
 
 /// Polls a user future, turning a panic during any poll into a defect exit.
 pub(crate) struct CatchUnwind {
-    future: BoxFuture<RawExit>,
+    future: BoxFuture<Exit>,
 }
 
 impl CatchUnwind {
-    pub(crate) fn new(future: BoxFuture<RawExit>) -> Self {
+    pub(crate) fn new(future: BoxFuture<Exit>) -> Self {
         Self { future }
     }
 }
 
 impl Future for CatchUnwind {
-    type Output = RawExit;
+    type Output = Exit;
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<RawExit> {
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Exit> {
         let future = &mut self.future;
         match catch(|| future.as_mut().poll(cx)) {
             Ok(poll) => poll,
-            Err(defect) => Poll::Ready(RawExit::die(defect)),
+            Err(defect) => Poll::Ready(Exit::die(defect)),
         }
     }
 }

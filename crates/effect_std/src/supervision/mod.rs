@@ -7,7 +7,8 @@ mod fiber_set;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use effect_rt::{FailureCopier, RawFailure, RawFiberRegistry};
+pub use effect_rt::RunPolicy;
+use effect_rt::{Failure as RawFailure, FailureCopier, FiberRegistry as RawFiberRegistry};
 
 use crate::effect::Effect;
 

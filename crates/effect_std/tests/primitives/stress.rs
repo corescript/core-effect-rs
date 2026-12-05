@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use effect_std::{
-    Concurrency, Deferred, Dequeue, Effect, Enqueue, Fiber, Latch, PartitionedSemaphore, PubSub,
-    Queue, Ref, RunError, Semaphore, Subscription, SynchronizedRef,
+    Concurrency, Deferred, Dequeue, Effect, Effectful, Enqueue, Fiber, Latch, PartitionedSemaphore,
+    PubSub, Queue, Ref, RunError, Semaphore, Subscription, SynchronizedRef,
 };
 
 use crate::support::{Log, PATIENCE, Plain, entries, joined, lock, now, record, subscribe};
@@ -47,9 +47,9 @@ async fn join_all<A: Send + 'static>(fibers: Vec<Fiber<A, Infallible>>) -> Vec<O
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_ref_updates_never_lose_an_increment() {
-    let counter = Ref::make_unsafe(0_u64);
+    let counter = Ref::new(0_u64);
     let workers = (0..16).map(|_| {
-        Effect::for_each(0..500, |_| counter.update(|n| n + 1), Concurrency::Sequential).as_void()
+        Effect::for_each(0..500, |_| counter.update(|n| n + 1), Concurrency::Sequential).discard()
     });
     let all: Plain<Vec<()>> = Effect::all(workers, Concurrency::Unbounded);
 
@@ -59,7 +59,7 @@ async fn concurrent_ref_updates_never_lose_an_increment() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn synchronized_updates_never_overlap_under_contention() {
-    let cell = SynchronizedRef::make_unsafe(0_u64);
+    let cell = SynchronizedRef::new(0_u64);
     let (inside, overlaps) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
     let (entering, leaving, counted) = (Arc::clone(&inside), inside, Arc::clone(&overlaps));
     let update: Plain<()> = cell.update_effect(move |n| {
@@ -75,7 +75,7 @@ async fn synchronized_updates_never_overlap_under_contention() {
         .as_value(n + 1)
     });
     let workers = (0..8)
-        .map(|_| Effect::for_each(0..100, |_| update.clone(), Concurrency::Sequential).as_void());
+        .map(|_| Effect::for_each(0..100, |_| update.clone(), Concurrency::Sequential).discard());
     let all: Plain<Vec<()>> = Effect::all(workers, Concurrency::Unbounded);
 
     assert!(all.run().await.is_ok());
@@ -85,9 +85,9 @@ async fn synchronized_updates_never_overlap_under_contention() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_deferred_completes_once_for_racing_completers_and_waiters() {
-    let deferred = Deferred::<u64>::make_unsafe();
+    let deferred = Deferred::<u64>::new();
     let mut rng = Lcg(11);
-    let waiters: Vec<_> = (0..32).map(|_| deferred.await_().run_fork()).collect();
+    let waiters: Vec<_> = (0..32).map(|_| deferred.wait().run_fork()).collect();
     for waiter in &waiters {
         if rng.below(3) == 0 {
             waiter.interrupt_handle().interrupt_now();
@@ -98,7 +98,7 @@ async fn a_deferred_completes_once_for_racing_completers_and_waiters() {
 
     let wins = join_all(completers).await.into_iter().filter(|won| *won == Some(true)).count();
     assert_eq!(wins, 1);
-    let value = now(deferred.await_());
+    let value = now(deferred.wait());
     for received in join_all(waiters).await.into_iter().flatten() {
         assert_eq!(received, value);
     }
@@ -106,7 +106,7 @@ async fn a_deferred_completes_once_for_racing_completers_and_waiters() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_latch_lets_every_waiter_through_despite_interruptions_and_releases() {
-    let latch = Latch::make_unsafe(false);
+    let latch = Latch::new(false);
     let passed = Arc::new(AtomicUsize::new(0));
     let mut rng = Lcg(5);
     let mut waiters = Vec::new();
@@ -151,7 +151,7 @@ fn occupy(permits: usize, in_use: &Arc<AtomicUsize>, peak: &Arc<AtomicUsize>) ->
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_semaphore_never_overcommits_or_leaks_permits_under_interruption() {
-    let semaphore = Semaphore::make_unsafe(4);
+    let semaphore = Semaphore::new(4);
     let (in_use, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let mut rng = Lcg(3);
     let mut fibers = Vec::new();
@@ -172,7 +172,7 @@ async fn a_semaphore_never_overcommits_or_leaks_permits_under_interruption() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_partitioned_semaphore_never_overcommits_or_leaks_permits_under_interruption() {
-    let partitioned: PartitionedSemaphore<usize> = now(Semaphore::make_partitioned::<_, (), _>(3));
+    let partitioned: PartitionedSemaphore<usize> = now(PartitionedSemaphore::make::<(), _>(3));
     let (in_use, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let mut rng = Lcg(17);
     let mut fibers = Vec::new();
@@ -198,7 +198,7 @@ fn take_and_record(queue: &Queue<u64>, received: &Log<u64>) -> Plain<bool> {
     let (queue, received) = (queue.clone(), received.clone());
     Effect::uninterruptible_mask(move |restore| {
         let received = received.clone();
-        restore.apply(queue.take()).either().flat_map(move |taken| match taken {
+        restore.apply(queue.take()).result().flat_map(move |taken| match taken {
             Ok(item) => record(&received, item).as_value(true),
             Err(_) => Effect::succeed(false),
         })
@@ -271,7 +271,7 @@ async fn a_queue_conserves_items_under_contention_and_interruption() {
         tokio::task::yield_now().await;
     }
     join_all(producers).await;
-    assert!(queue.end_unsafe());
+    assert!(queue.end_sync());
     join_all(consumers).await;
     join_all(chaos).await;
 

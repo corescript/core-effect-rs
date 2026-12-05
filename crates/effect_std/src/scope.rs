@@ -1,10 +1,15 @@
+use std::any::Any;
 use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
 
 pub use effect_rt::ExecutionStrategy;
-use effect_rt::{RawEffect, RawExit, RawScope, RawValue};
+use effect_rt::{
+    Context as RawContext, Effect as RawEffect, Exit as RawExit, Scope as RawScope,
+    Value as RawValue,
+};
 
+use crate::context::{service_entry, stored_service};
 use crate::convert::{exit_from_raw, exit_to_raw, succeed_once, typed};
 use crate::effect::Effect;
 use crate::exit::Exit;
@@ -36,7 +41,6 @@ impl Scope {
     }
 
     /// Registers `finalizer` to run when the scope closes; on a closed scope it runs at once.
-    #[must_use]
     pub fn add_finalizer<X, E, R>(&self, finalizer: Effect<X, Infallible>) -> Effect<(), E, R> {
         let finalizer = finalizer.into_raw();
         self.add_finalizer_raw(move |_| finalizer.clone())
@@ -44,7 +48,6 @@ impl Scope {
 
     /// Registers the finalizer `f` builds from how the scope closed; on a closed scope it runs at
     /// once with the exit the scope closed with.
-    #[must_use]
     pub fn add_finalizer_exit<X, E, R>(
         &self,
         f: impl Fn(&Exit<(), ()>) -> Effect<X, Infallible> + Send + Sync + 'static,
@@ -60,15 +63,21 @@ impl Scope {
     }
 
     /// Opens a child scope that closes when this one does, with `strategy` or this scope's.
-    #[must_use]
     pub fn fork<E, R>(&self, strategy: Option<ExecutionStrategy>) -> Effect<CloseableScope, E, R> {
         Effect::from_raw_unchecked(self.raw.fork(strategy).flat_map(typed(|raw: RawScope| {
             succeed_once(CloseableScope { scope: Scope::from_raw(raw) })
         })))
     }
 
-    pub(crate) fn into_context_entry(self) -> Arc<Self> {
-        Arc::new(self)
+    /// The scope as a context entry, stored like every other service so that both the scoped
+    /// runtime and service lookups find it.
+    pub(crate) fn into_context_entry(self) -> Arc<dyn Any + Send + Sync> {
+        service_entry(Arc::new(self))
+    }
+
+    /// The scope `context` holds, if any.
+    pub(crate) fn from_context(context: &RawContext) -> Option<Self> {
+        context.get(Self::ID).and_then(stored_service::<Self>).map(|scope| Self::clone(scope))
     }
 }
 
@@ -83,25 +92,37 @@ impl fmt::Debug for Scope {
 }
 
 /// A [`Scope`] its owner closes explicitly.
+///
+/// ```
+/// use std::convert::Infallible;
+/// use effect_std::{CloseableScope, Effect, ExecutionStrategy, Exit, Scope};
+///
+/// let closeable = CloseableScope::new(ExecutionStrategy::Sequential);
+/// let scope: &Scope = closeable.scope();
+/// let registered: Effect<(), Infallible> = scope.add_finalizer(Effect::<(), Infallible>::unit());
+/// assert!(registered.run_sync().is_ok());
+/// assert!(closeable.close::<Infallible, _>(Exit::succeed(())).run_sync().is_ok());
+/// ```
 #[derive(Clone)]
 pub struct CloseableScope {
     scope: Scope,
 }
 
 impl CloseableScope {
-    /// Opens a scope whose finalizers run with `strategy`.
-    #[must_use]
+    /// An effect that opens a scope whose finalizers run with `strategy`.
     pub fn make<E, R>(strategy: ExecutionStrategy) -> Effect<Self, E, R> {
         Effect::from_raw_unchecked(RawEffect::suspend(move || succeed_once(Self::new(strategy))))
     }
 
-    pub(crate) fn new(strategy: ExecutionStrategy) -> Self {
+    /// An open scope whose finalizers run with `strategy`, created synchronously outside any
+    /// effect.
+    #[must_use]
+    pub fn new(strategy: ExecutionStrategy) -> Self {
         Self { scope: Scope::from_raw(RawScope::new(strategy)) }
     }
 
     /// Closes the scope with `exit`, running its finalizers; closing again does nothing. Fails
     /// with the defects of any finalizer that failed, after all have run.
-    #[must_use]
     pub fn close<E, R>(&self, exit: Exit<(), ()>) -> Effect<(), E, R> {
         Effect::from_raw_unchecked(self.scope.raw.close(exit_to_raw(exit)))
     }
@@ -112,8 +133,21 @@ impl CloseableScope {
 
     /// The scope, for registering finalizers.
     #[must_use]
-    pub fn as_scope(&self) -> Scope {
-        self.scope.clone()
+    pub fn scope(&self) -> &Scope {
+        &self.scope
+    }
+}
+
+impl AsRef<Scope> for CloseableScope {
+    fn as_ref(&self) -> &Scope {
+        &self.scope
+    }
+}
+
+/// The scope, without the ability to close it.
+impl From<CloseableScope> for Scope {
+    fn from(closeable: CloseableScope) -> Self {
+        closeable.scope
     }
 }
 

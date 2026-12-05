@@ -1,0 +1,16 @@
+error[E0308]: mismatched types
+  --> tests/macros/ui/layer_wrong_part.rs:13:51
+   |
+13 |     let _layer: Layer<AppLayer> = AppLayer::layer(Logger::layer(Logger), Logger::layer(Logger));
+   |                                   --------------- ^^^^^^^^^^^^^^^^^^^^^ expected `Layer<Single<Store>>`, found `Layer<Single<Logger>, _, _>`
+   |                                   |
+   |                                   arguments to this function are incorrect
+   |
+   = note: expected struct `Layer<Single<Store>, !, NoRequirements>`
+              found struct `Layer<Single<Logger>, _, _>`
+note: associated function defined here
+  --> tests/macros/ui/layer_wrong_part.rs:9:1
+   |
+ 9 | #[layer]
+   | ^^^^^^^^
+   = note: this error originates in the attribute macro `layer` (in Nightly builds, run with -Z macro-backtrace for more info)

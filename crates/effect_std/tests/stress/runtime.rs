@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use effect_std::{Effect, Layer, ManagedRuntime, Service, Single};
+use effect_std::{Effect, Effectful, Layer, ManagedRuntime, Service, Single};
 
 #[derive(Clone)]
 struct Pool;
@@ -28,12 +28,12 @@ fn pool_layer(built: &Arc<AtomicUsize>, released: &Arc<AtomicUsize>) -> Layer<Si
 async fn concurrent_runs_and_disposal_build_at_most_once_and_release_what_they_build() {
     for _ in 0..50 {
         let (built, released) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let runtime = ManagedRuntime::make(pool_layer(&built, &released));
+        let runtime = ManagedRuntime::new(pool_layer(&built, &released));
         let runs: Vec<_> = (0..16)
             .map(|_| {
                 let runtime = runtime.clone();
                 tokio::spawn(async move {
-                    drop(runtime.run(Effect::<(), String, _>::service::<Pool>().as_void()).await);
+                    drop(runtime.run(Effect::<(), String, _>::service::<Pool>().discard()).await);
                 })
             })
             .collect();

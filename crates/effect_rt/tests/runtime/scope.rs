@@ -1,24 +1,21 @@
 use std::sync::{Arc, Mutex};
 
-use effect_rt::{Defect, ExecutionStrategy, FinalizerKey, RawEffect, RawExit, RawScope};
+use effect_rt::{Defect, Effect, ExecutionStrategy, Exit, FinalizerKey, Scope};
 use tokio::sync::Barrier;
 
 use crate::support::{PATIENCE, failure, rendezvous, run};
 
 type Log = Arc<Mutex<Vec<String>>>;
 
-fn finalizer(
-    log: &Log,
-    name: &'static str,
-) -> impl Fn(&RawExit) -> RawEffect + Send + Sync + 'static {
+fn finalizer(log: &Log, name: &'static str) -> impl Fn(&Exit) -> Effect + Send + Sync + 'static {
     let log = Arc::clone(log);
     move |exit| {
         let outcome = if exit.is_success() { "success" } else { "failure" };
         let entry = format!("{name}:{outcome}");
         let log = Arc::clone(&log);
-        RawEffect::from_fn(move || {
+        Effect::from_fn(move || {
             log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(entry.clone());
-            RawExit::unit()
+            Exit::unit()
         })
     }
 }
@@ -30,11 +27,11 @@ fn entries(log: &Log) -> Vec<String> {
 #[tokio::test]
 async fn finalizers_run_in_reverse_order_with_the_closing_exit() {
     let log = Log::default();
-    let scope = RawScope::new(ExecutionStrategy::Sequential);
+    let scope = Scope::new(ExecutionStrategy::Sequential);
     let effect = scope
         .add_finalizer(finalizer(&log, "first"))
         .zip_right(scope.add_finalizer(finalizer(&log, "second")))
-        .zip_right(scope.close(RawExit::die(Defect::new("request failed"))));
+        .zip_right(scope.close(Exit::die(Defect::new("request failed"))));
 
     assert!(run(effect).await.is_success());
     assert_eq!(entries(&log), vec!["second:failure", "first:failure"]);
@@ -43,9 +40,8 @@ async fn finalizers_run_in_reverse_order_with_the_closing_exit() {
 #[tokio::test]
 async fn a_finalizer_added_to_a_closed_scope_runs_at_once_with_the_closing_exit() {
     let log = Log::default();
-    let scope = RawScope::new(ExecutionStrategy::Sequential);
-    let effect =
-        scope.close(RawExit::unit()).zip_right(scope.add_finalizer(finalizer(&log, "late")));
+    let scope = Scope::new(ExecutionStrategy::Sequential);
+    let effect = scope.close(Exit::unit()).zip_right(scope.add_finalizer(finalizer(&log, "late")));
 
     assert!(run(effect).await.is_success());
     assert_eq!(entries(&log), vec!["late:success"]);
@@ -55,11 +51,11 @@ async fn a_finalizer_added_to_a_closed_scope_runs_at_once_with_the_closing_exit(
 #[tokio::test]
 async fn closing_twice_runs_finalizers_once() {
     let log = Log::default();
-    let scope = RawScope::new(ExecutionStrategy::Sequential);
+    let scope = Scope::new(ExecutionStrategy::Sequential);
     let effect = scope
         .add_finalizer(finalizer(&log, "only"))
-        .zip_right(scope.close(RawExit::unit()))
-        .zip_right(scope.close(RawExit::unit()));
+        .zip_right(scope.close(Exit::unit()))
+        .zip_right(scope.close(Exit::unit()));
 
     assert!(run(effect).await.is_success());
     assert_eq!(entries(&log), vec!["only:success"]);
@@ -68,12 +64,12 @@ async fn closing_twice_runs_finalizers_once() {
 #[tokio::test]
 async fn every_finalizer_runs_and_their_failures_combine() {
     let log = Log::default();
-    let scope = RawScope::new(ExecutionStrategy::Sequential);
+    let scope = Scope::new(ExecutionStrategy::Sequential);
     let effect = scope
         .add_finalizer(finalizer(&log, "outer"))
-        .zip_right(scope.add_finalizer(|_| RawEffect::die(Defect::new("first broke"))))
-        .zip_right(scope.add_finalizer(|_| RawEffect::die(Defect::new("second broke"))))
-        .zip_right(scope.close(RawExit::unit()));
+        .zip_right(scope.add_finalizer(|_| Effect::die(Defect::new("first broke"))))
+        .zip_right(scope.add_finalizer(|_| Effect::die(Defect::new("second broke"))))
+        .zip_right(scope.close(Exit::unit()));
 
     let cause = failure(run(effect).await);
     assert_eq!(cause.reasons().len(), 2);
@@ -83,15 +79,15 @@ async fn every_finalizer_runs_and_their_failures_combine() {
 #[tokio::test]
 async fn a_forked_scope_closes_with_its_parent() {
     let log = Log::default();
-    let parent = RawScope::new(ExecutionStrategy::Sequential);
+    let parent = Scope::new(ExecutionStrategy::Sequential);
     let log_in = Arc::clone(&log);
     let effect = parent
         .fork(None)
-        .flat_map(move |child| match child.take::<RawScope>() {
+        .flat_map(move |child| match child.take::<Scope>() {
             Ok(child) => child.add_finalizer(finalizer(&log_in, "child")),
-            Err(defect) => RawEffect::die(defect),
+            Err(defect) => Effect::die(defect),
         })
-        .zip_right(parent.close(RawExit::unit()));
+        .zip_right(parent.close(Exit::unit()));
 
     assert!(run(effect).await.is_success());
     assert_eq!(entries(&log), vec!["child:success"]);
@@ -99,14 +95,14 @@ async fn a_forked_scope_closes_with_its_parent() {
 
 #[tokio::test]
 async fn parallel_finalizers_run_concurrently() {
-    let scope = RawScope::new(ExecutionStrategy::Parallel);
+    let scope = Scope::new(ExecutionStrategy::Parallel);
     let barrier = Arc::new(Barrier::new(3));
-    let meet = move |_: &RawExit| rendezvous(&barrier);
+    let meet = move |_: &Exit| rendezvous(&barrier);
     let effect = scope
         .add_finalizer(meet.clone())
         .zip_right(scope.add_finalizer(meet.clone()))
         .zip_right(scope.add_finalizer(meet))
-        .zip_right(scope.close(RawExit::unit()));
+        .zip_right(scope.close(Exit::unit()));
 
     let closed = tokio::time::timeout(PATIENCE, run(effect)).await;
     assert!(closed.is_ok_and(|exit| exit.is_success()), "the finalizers never met");
@@ -115,7 +111,7 @@ async fn parallel_finalizers_run_concurrently() {
 #[tokio::test]
 async fn removed_finalizers_do_not_run() {
     let log = Log::default();
-    let scope = RawScope::new(ExecutionStrategy::Sequential);
+    let scope = Scope::new(ExecutionStrategy::Sequential);
     let scope_in = scope.clone();
     let effect = scope
         .add_finalizer(finalizer(&log, "removed"))
@@ -123,9 +119,9 @@ async fn removed_finalizers_do_not_run() {
             if let Ok(Some(key)) = key.take::<Option<FinalizerKey>>() {
                 scope_in.remove_finalizer(key);
             }
-            RawEffect::unit()
+            Effect::unit()
         })
-        .zip_right(scope.close(RawExit::unit()));
+        .zip_right(scope.close(Exit::unit()));
 
     assert!(run(effect).await.is_success());
     assert!(entries(&log).is_empty());

@@ -3,39 +3,39 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 
-use crate::effect::RawEffect;
-use crate::exit::RawExit;
+use crate::effect::Effect;
+use crate::exit::Exit;
 use crate::primitives::wait::claim;
 use crate::sync::lock;
-use crate::value::RawValue;
+use crate::value::Value;
 
 struct Inner {
-    completion: Mutex<Option<RawEffect>>,
+    completion: Mutex<Option<Effect>>,
     completed: Notify,
 }
 
 /// A single-assignment cell many fibers can wait on: Effect's `Deferred`, erased.
 ///
 /// A deferred completes once, with an effect every waiter then runs: a value cloned per waiter,
-/// a failure, or any effect stored with [`RawDeferred::complete_with`]. Waiting is
+/// a failure, or any effect stored with [`Deferred::complete_with`]. Waiting is
 /// interruptible, and an interrupted waiter leaves nothing behind.
 ///
 /// ```
-/// use effect_rt::{RawContext, RawDeferred, RawEffect, RawExit, RawValue};
+/// use effect_rt::{Context, Deferred, Effect, Exit, Value};
 ///
-/// let deferred = RawDeferred::new();
-/// let value = RawEffect::from_fn(|| RawExit::Success(RawValue::owned(7_u8)));
-/// assert!(deferred.complete_with_unsafe(value));
+/// let deferred = Deferred::new();
+/// let value = Effect::from_fn(|| Exit::Success(Value::owned(7_u8)));
+/// assert!(deferred.complete_with_sync(value));
 ///
-/// let exit = effect_rt::run_sync(deferred.await_(), RawContext::empty());
-/// assert!(matches!(exit, RawExit::Success(v) if v.downcast_ref::<u8>() == Some(&7)));
+/// let exit = effect_rt::run_sync(deferred.wait(), Context::empty());
+/// assert!(matches!(exit, Exit::Success(v) if v.downcast_ref::<u8>() == Some(&7)));
 /// ```
 #[derive(Clone)]
-pub struct RawDeferred {
+pub struct Deferred {
     inner: Arc<Inner>,
 }
 
-impl RawDeferred {
+impl Deferred {
     /// An incomplete deferred.
     #[must_use]
     pub fn new() -> Self {
@@ -45,7 +45,7 @@ impl RawDeferred {
     /// Completes the deferred with `completion`, the effect every waiter runs, unless it is
     /// already complete; returns whether this call completed it.
     #[expect(clippy::must_use_candidate, reason = "the result only reports what the call changed")]
-    pub fn complete_with_unsafe(&self, completion: RawEffect) -> bool {
+    pub fn complete_with_sync(&self, completion: Effect) -> bool {
         let mut slot = lock(&self.inner.completion);
         if slot.is_some() {
             return false;
@@ -58,53 +58,49 @@ impl RawDeferred {
 
     /// An effect that completes the deferred with `completion` and succeeds with whether it did
     /// (`bool`).
-    #[must_use]
-    pub fn complete_with(&self, completion: RawEffect) -> RawEffect {
+    pub fn complete_with(&self, completion: Effect) -> Effect {
         let deferred = self.clone();
-        RawEffect::from_fn(move || {
-            RawExit::Success(RawValue::owned(deferred.complete_with_unsafe(completion.clone())))
+        Effect::from_fn(move || {
+            Exit::Success(Value::owned(deferred.complete_with_sync(completion.clone())))
         })
     }
 
     /// The effect the deferred completed with, if it has.
     #[must_use]
-    pub fn poll_unsafe(&self) -> Option<RawEffect> {
+    pub fn poll(&self) -> Option<Effect> {
         lock(&self.inner.completion).clone()
     }
 
     /// Whether the deferred has completed.
     #[must_use]
-    pub fn is_done_unsafe(&self) -> bool {
+    pub fn is_done(&self) -> bool {
         lock(&self.inner.completion).is_some()
     }
 
     /// Waits, interruptibly, until the deferred completes, then runs its completion.
-    #[must_use]
-    pub fn await_(&self) -> RawEffect {
+    pub fn wait(&self) -> Effect {
         let completed = claim(
             &self.inner,
             |inner| &inner.completed,
             |inner| {
-                lock(&inner.completion)
-                    .clone()
-                    .map(|effect| RawExit::Success(RawValue::owned(effect)))
+                lock(&inner.completion).clone().map(|effect| Exit::Success(Value::owned(effect)))
             },
         );
-        completed.flat_map(|completion| match completion.take::<RawEffect>() {
+        completed.flat_map(|completion| match completion.take::<Effect>() {
             Ok(effect) => effect,
-            Err(defect) => RawEffect::die(defect),
+            Err(defect) => Effect::die(defect),
         })
     }
 }
 
-impl Default for RawDeferred {
+impl Default for Deferred {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl fmt::Debug for RawDeferred {
+impl fmt::Debug for Deferred {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RawDeferred").field("done", &self.is_done_unsafe()).finish()
+        f.debug_struct("Deferred").field("done", &self.is_done()).finish()
     }
 }

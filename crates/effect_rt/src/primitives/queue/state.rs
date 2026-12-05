@@ -8,9 +8,9 @@ use std::collections::{HashMap, VecDeque};
 use std::mem;
 use std::sync::Arc;
 
-use crate::cause::RawCause;
+use crate::cause::Cause;
 use crate::primitives::queue::{CauseFn, QueueStrategy};
-use crate::value::RawValue;
+use crate::value::Value;
 
 /// Whether the queue accepts offers.
 enum Status {
@@ -24,34 +24,34 @@ enum Status {
 /// An item a suspended offer holds out for the queue, and the offer's ticket.
 struct Pending {
     ticket: u64,
-    item: RawValue,
+    item: Value,
 }
 
 /// A suspended offer's progress: how many of its items are pending, and those turned away.
 struct Ticket {
     outstanding: usize,
-    rejected: Vec<RawValue>,
+    rejected: Vec<Value>,
 }
 
 /// What became of an offered item.
 pub(super) enum Offered {
     Accepted,
-    Rejected(RawValue),
+    Rejected(Value),
     /// A suspending queue has no room.
-    Full(RawValue),
+    Full(Value),
 }
 
 /// What became of several offered items.
 pub(super) struct OfferedAll {
-    pub(super) rejected: Vec<RawValue>,
+    pub(super) rejected: Vec<Value>,
     /// The items, in order, a suspending queue had no room for.
-    pub(super) waiting: Vec<RawValue>,
+    pub(super) waiting: Vec<Value>,
 }
 
 /// Where an offer that may wait stands.
 pub(super) enum Enqueued {
     /// Nothing waits; these items were turned away.
-    Settled(Vec<RawValue>),
+    Settled(Vec<Value>),
     /// The offer waits under this ticket.
     Waiting(u64),
 }
@@ -61,13 +61,13 @@ pub(super) enum Enqueued {
 pub(super) struct Fallout {
     pub(super) readers: bool,
     pub(super) writers: bool,
-    pub(super) discarded: Vec<RawValue>,
+    pub(super) discarded: Vec<Value>,
 }
 
 pub(super) struct State {
     capacity: Option<usize>,
     strategy: QueueStrategy,
-    items: VecDeque<RawValue>,
+    items: VecDeque<Value>,
     /// Suspended offers' items, oldest first; only a full queue has any.
     pending: VecDeque<Pending>,
     tickets: HashMap<u64, Ticket>,
@@ -114,12 +114,12 @@ impl State {
         self.capacity.is_none_or(|capacity| self.items.len() < capacity)
     }
 
-    fn push(&mut self, item: RawValue) {
+    fn push(&mut self, item: Value) {
         self.items.push_back(item);
         self.fallout.readers = true;
     }
 
-    pub(super) fn offer(&mut self, item: RawValue) -> Offered {
+    pub(super) fn offer(&mut self, item: Value) -> Offered {
         if !matches!(self.status, Status::Open) {
             return Offered::Rejected(item);
         }
@@ -141,7 +141,7 @@ impl State {
         }
     }
 
-    pub(super) fn offer_all(&mut self, items: Vec<RawValue>) -> OfferedAll {
+    pub(super) fn offer_all(&mut self, items: Vec<Value>) -> OfferedAll {
         let (mut rejected, mut waiting) = (Vec::new(), Vec::new());
         let mut items = items.into_iter();
         for item in items.by_ref() {
@@ -159,7 +159,7 @@ impl State {
     }
 
     /// Offers `items` in order and, if the queue is full, queues the rest under a ticket.
-    pub(super) fn offer_or_enqueue(&mut self, items: Vec<RawValue>) -> Enqueued {
+    pub(super) fn offer_or_enqueue(&mut self, items: Vec<Value>) -> Enqueued {
         let OfferedAll { rejected, waiting } = self.offer_all(items);
         if waiting.is_empty() {
             return Enqueued::Settled(rejected);
@@ -172,7 +172,7 @@ impl State {
     }
 
     /// The items the queue turned away, once nothing of the offer `ticket` is pending.
-    pub(super) fn settled(&mut self, ticket: u64) -> Option<Vec<RawValue>> {
+    pub(super) fn settled(&mut self, ticket: u64) -> Option<Vec<Value>> {
         match self.tickets.get(&ticket) {
             Some(progress) if progress.outstanding > 0 => None,
             _ => Some(self.tickets.remove(&ticket).map(|done| done.rejected).unwrap_or_default()),
@@ -190,7 +190,7 @@ impl State {
         self.settle();
     }
 
-    fn resolve(&mut self, ticket: u64, rejected: Option<RawValue>) {
+    fn resolve(&mut self, ticket: u64, rejected: Option<Value>) {
         if let Some(progress) = self.tickets.get_mut(&ticket) {
             progress.outstanding -= 1;
             progress.rejected.extend(rejected);
@@ -221,7 +221,7 @@ impl State {
     }
 
     /// The next item: buffered, or, when a queue without room has none, a suspended offer's.
-    fn next(&mut self) -> Option<RawValue> {
+    fn next(&mut self) -> Option<Value> {
         if let Some(item) = self.items.pop_front() {
             return Some(item);
         }
@@ -244,7 +244,7 @@ impl State {
     }
 
     /// The next item; the termination cause once none is left; `None` to wait.
-    pub(super) fn take(&mut self) -> Option<Result<RawValue, CauseFn>> {
+    pub(super) fn take(&mut self) -> Option<Result<Value, CauseFn>> {
         match self.next() {
             Some(item) => {
                 self.after_take();
@@ -260,7 +260,7 @@ impl State {
         &mut self,
         min: usize,
         max: usize,
-    ) -> Option<Result<Vec<RawValue>, CauseFn>> {
+    ) -> Option<Result<Vec<Value>, CauseFn>> {
         if let Status::Done(cause) = &self.status {
             return Some(Err(Arc::clone(cause)));
         }
@@ -270,7 +270,7 @@ impl State {
         if !ready {
             return None;
         }
-        let mut taken: Vec<RawValue> = self.items.drain(..max.min(self.items.len())).collect();
+        let mut taken: Vec<Value> = self.items.drain(..max.min(self.items.len())).collect();
         if taken.is_empty() && max > 0 {
             taken.extend(self.next());
         }
@@ -278,7 +278,7 @@ impl State {
         Some(Ok(taken))
     }
 
-    pub(super) fn poll(&mut self) -> Option<RawValue> {
+    pub(super) fn poll(&mut self) -> Option<Value> {
         let item = self.next()?;
         self.after_take();
         Some(item)
@@ -286,7 +286,7 @@ impl State {
 
     /// The next item without taking it; the termination cause once none is left; `None` to
     /// wait.
-    pub(super) fn peek(&self) -> Option<Result<&RawValue, CauseFn>> {
+    pub(super) fn peek(&self) -> Option<Result<&Value, CauseFn>> {
         let next = self.items.front().or_else(|| self.pending.front().map(|pending| &pending.item));
         match next {
             Some(item) => Some(Ok(item)),
@@ -294,8 +294,8 @@ impl State {
         }
     }
 
-    pub(super) fn clear(&mut self) -> Vec<RawValue> {
-        let mut taken: Vec<RawValue> = self.items.drain(..).collect();
+    pub(super) fn clear(&mut self) -> Vec<Value> {
+        let mut taken: Vec<Value> = self.items.drain(..).collect();
         if taken.is_empty() {
             taken.extend(self.next());
         }
@@ -319,7 +319,7 @@ impl State {
     pub(super) fn shutdown(&mut self) -> bool {
         let cause = match &self.status {
             Status::Done(_) => return false,
-            Status::Open => Arc::new(|| RawCause::interrupt(None)) as CauseFn,
+            Status::Open => Arc::new(|| Cause::interrupt(None)) as CauseFn,
             Status::Closing(cause) => Arc::clone(cause),
         };
         for Pending { ticket, item } in mem::take(&mut self.pending) {

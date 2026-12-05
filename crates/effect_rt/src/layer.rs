@@ -5,18 +5,18 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
 
-use crate::cause::RawCause;
+use crate::cause::Cause;
 use crate::concurrency::Concurrency;
-use crate::context::RawContext;
+use crate::context::Context;
 use crate::defect::Defect;
-use crate::effect::{AsyncStart, RawEffect};
-use crate::exit::RawExit;
-use crate::scope::{ExecutionStrategy, RawScope};
+use crate::effect::{AsyncStart, Effect};
+use crate::exit::Exit;
+use crate::scope::{ExecutionStrategy, Scope};
 use crate::sync::lock;
-use crate::value::RawValue;
+use crate::value::Value;
 
-type Build = Arc<dyn Fn(&MemoMap, &RawScope) -> RawEffect + Send + Sync>;
-type Outcome = Result<RawContext, RawCause>;
+type Build = Arc<dyn Fn(&MemoMap, &Scope) -> Effect + Send + Sync>;
+type Outcome = Result<Context, Cause>;
 
 /// Identifies a layer; clones of a layer share it, so a memo map builds them once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,31 +29,30 @@ impl LayerId {
     }
 }
 
-/// A recipe for a [`RawContext`] of services, built with an effect whose resources live in a
+/// A recipe for a [`Context`] of services, built with an effect whose resources live in a
 /// scope.
 ///
 /// Within one [`MemoMap`], a layer builds once however many dependents share it; its resources
-/// are released when the scope of its last dependent closes. A [`RawLayer::fresh`] layer builds
+/// are released when the scope of its last dependent closes. A [`Layer::fresh`] layer builds
 /// anew each time.
 #[derive(Clone)]
-pub struct RawLayer {
+#[must_use = "a layer does nothing until it is built"]
+pub struct Layer {
     id: LayerId,
     fresh: bool,
     build: Build,
 }
 
-impl RawLayer {
+impl Layer {
     /// A layer whose context `build` produces, given the memo map and the scope its resources
-    /// belong to. The effect must succeed with a [`RawContext`].
-    #[must_use]
-    pub fn new(build: impl Fn(&MemoMap, &RawScope) -> RawEffect + Send + Sync + 'static) -> Self {
+    /// belong to. The effect must succeed with a [`Context`].
+    pub fn new(build: impl Fn(&MemoMap, &Scope) -> Effect + Send + Sync + 'static) -> Self {
         Self { id: LayerId::next(), fresh: false, build: Arc::new(build) }
     }
 
     /// A layer providing `context`.
-    #[must_use]
-    pub fn succeed(context: RawContext) -> Self {
-        Self::new(move |_, _| RawEffect::once(RawExit::Success(RawValue::owned(context.clone()))))
+    pub fn succeed(context: Context) -> Self {
+        Self::new(move |_, _| Effect::once(Exit::Success(Value::owned(context.clone()))))
     }
 
     /// The layer's identity.
@@ -63,21 +62,19 @@ impl RawLayer {
     }
 
     /// The same layer, built anew wherever it is used instead of shared through the memo map.
-    #[must_use]
     pub fn fresh(self) -> Self {
         Self { id: LayerId::next(), fresh: true, build: self.build }
     }
 
     /// A layer that builds `dependency`, then this layer with the dependency's services
     /// provided; it outputs only this layer's services.
-    #[must_use]
-    pub fn provide(self, dependency: RawLayer) -> Self {
+    pub fn provide(self, dependency: Layer) -> Self {
         Self::new(move |memo, scope| {
             let (this, memo, scope) = (self.clone(), memo.clone(), scope.clone());
             dependency.build(&memo, &scope).flat_map(move |provided| {
-                match provided.take::<RawContext>() {
+                match provided.take::<Context>() {
                     Ok(provided) => this.build(&memo, &scope).provide_context(provided),
-                    Err(defect) => RawEffect::die(defect),
+                    Err(defect) => Effect::die(defect),
                 }
             })
         })
@@ -85,44 +82,43 @@ impl RawLayer {
 
     /// A layer that builds every layer in order and outputs all their services; later layers win
     /// where two provide the same service.
-    #[must_use]
-    pub fn merge_all(layers: Vec<RawLayer>) -> Self {
+    pub fn merge_all(layers: impl IntoIterator<Item = Layer>) -> Self {
+        let layers: Vec<Layer> = layers.into_iter().collect();
         Self::new(move |memo, scope| {
-            let builds = layers.iter().map(|layer| layer.build(memo, scope)).collect();
-            RawEffect::all(builds, Concurrency::Sequential).flat_map(merge_contexts)
+            let builds = layers.iter().map(|layer| layer.build(memo, scope));
+            Effect::all(builds, Concurrency::Sequential).flat_map(merge_contexts)
         })
     }
 
     /// Builds the layer: through `memo` unless it is fresh, with its resources in `scope`.
-    #[must_use]
-    pub fn build(&self, memo: &MemoMap, scope: &RawScope) -> RawEffect {
+    pub fn build(&self, memo: &MemoMap, scope: &Scope) -> Effect {
         if self.fresh {
             return (self.build)(memo, scope);
         }
         let (layer, memo, scope) = (self.clone(), memo.clone(), scope.clone());
-        RawEffect::suspend(move || memo.get_or_build(&layer, &scope))
+        Effect::suspend(move || memo.get_or_build(&layer, &scope))
     }
 }
 
-fn merge_contexts(contexts: RawValue) -> RawEffect {
-    match contexts.take::<Vec<RawValue>>() {
+fn merge_contexts(contexts: Value) -> Effect {
+    match contexts.take::<Vec<Value>>() {
         Ok(contexts) => {
-            let mut merged = RawContext::empty();
+            let mut merged = Context::empty();
             for context in contexts {
-                match context.take::<RawContext>() {
+                match context.take::<Context>() {
                     Ok(context) => merged = merged.merge(&context),
-                    Err(defect) => return RawEffect::die(defect),
+                    Err(defect) => return Effect::die(defect),
                 }
             }
-            RawEffect::once(RawExit::Success(RawValue::owned(merged)))
+            Effect::once(Exit::Success(Value::owned(merged)))
         }
-        Err(defect) => RawEffect::die(defect),
+        Err(defect) => Effect::die(defect),
     }
 }
 
-impl fmt::Debug for RawLayer {
+impl fmt::Debug for Layer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RawLayer")
+        f.debug_struct("Layer")
             .field("id", &self.id)
             .field("fresh", &self.fresh)
             .finish_non_exhaustive()
@@ -130,7 +126,7 @@ impl fmt::Debug for RawLayer {
 }
 
 struct Entry {
-    scope: RawScope,
+    scope: Scope,
     observers: Mutex<usize>,
     outcome: watch::Sender<Option<Outcome>>,
 }
@@ -153,11 +149,11 @@ impl MemoMap {
 
     /// Whether `layer` is built, or being built, in this map.
     #[must_use]
-    pub fn contains(&self, layer: &RawLayer) -> bool {
+    pub fn contains(&self, layer: &Layer) -> bool {
         lock(&self.entries).contains_key(&layer.id)
     }
 
-    fn get_or_build(&self, layer: &RawLayer, scope: &RawScope) -> RawEffect {
+    fn get_or_build(&self, layer: &Layer, scope: &Scope) -> Effect {
         let (entry, first) = {
             let mut entries = lock(&self.entries);
             match entries.get(&layer.id) {
@@ -167,7 +163,7 @@ impl MemoMap {
                 }
                 None => {
                     let entry = Arc::new(Entry {
-                        scope: RawScope::new(ExecutionStrategy::Sequential),
+                        scope: Scope::new(ExecutionStrategy::Sequential),
                         observers: Mutex::new(1),
                         outcome: watch::channel(None).0,
                     });
@@ -185,13 +181,13 @@ impl MemoMap {
         &self,
         id: LayerId,
         entry: &Arc<Entry>,
-    ) -> impl Fn(&RawExit) -> RawEffect + Send + Sync + 'static {
+    ) -> impl Fn(&Exit) -> Effect + Send + Sync + 'static {
         let (entries, entry) = (Arc::clone(&self.entries), Arc::clone(entry));
         move |exit| {
             let mut observers = lock(&entry.observers);
             *observers = observers.saturating_sub(1);
             if *observers > 0 {
-                return RawEffect::unit();
+                return Effect::unit();
             }
             drop(observers);
             let mut map = lock(&entries);
@@ -204,32 +200,30 @@ impl MemoMap {
     }
 }
 
-fn build_entry(layer: &RawLayer, memo: &MemoMap, entry: &Arc<Entry>) -> RawEffect {
+fn build_entry(layer: &Layer, memo: &MemoMap, entry: &Arc<Entry>) -> Effect {
     let recorded = Arc::clone(entry);
     (layer.build)(memo, &entry.scope).on_exit(move |exit| {
         let outcome = match exit {
-            RawExit::Success(value) => {
-                value.downcast_ref::<RawContext>().cloned().ok_or_else(|| {
-                    RawCause::die(Defect::new("a layer built something other than a context"))
-                })
-            }
-            RawExit::Failure(cause) => Err(cause.clone()),
+            Exit::Success(value) => value.downcast_ref::<Context>().cloned().ok_or_else(|| {
+                Cause::die(Defect::new("a layer built something other than a context"))
+            }),
+            Exit::Failure(cause) => Err(cause.clone()),
         };
         recorded.outcome.send_replace(Some(outcome));
-        RawEffect::unit()
+        Effect::unit()
     })
 }
 
-fn await_entry(entry: &Arc<Entry>) -> RawEffect {
+fn await_entry(entry: &Arc<Entry>) -> Effect {
     let entry = Arc::clone(entry);
-    RawEffect::async_with(move |_| {
+    Effect::async_with(move |_| {
         let mut outcome = entry.outcome.subscribe();
         AsyncStart::new(async move {
             match outcome.wait_for(Option::is_some).await.map(|outcome| outcome.clone()) {
-                Ok(Some(Ok(context))) => RawExit::Success(RawValue::owned(context)),
-                Ok(Some(Err(cause))) => RawExit::Failure(cause),
+                Ok(Some(Ok(context))) => Exit::Success(Value::owned(context)),
+                Ok(Some(Err(cause))) => Exit::Failure(cause),
                 Ok(None) | Err(_) => {
-                    RawExit::die(Defect::new("a shared layer stopped building without a result"))
+                    Exit::die(Defect::new("a shared layer stopped building without a result"))
                 }
             }
         })

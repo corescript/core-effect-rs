@@ -1,8 +1,10 @@
 use std::collections::BTreeSet;
+use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
+use std::{slice, vec};
 
-use effect_rt::{Defect, FiberId, RawCauseAnnotations};
+use effect_rt::{CauseAnnotations as RawCauseAnnotations, Defect, FiberId};
 
 /// Annotations and span names a [`Cause`] carries.
 pub type CauseAnnotations = RawCauseAnnotations;
@@ -23,16 +25,22 @@ pub enum Reason<E> {
 
 /// Every reason an effect failed: typed failures, defects, and interruptions, as a flat list.
 ///
-/// Typed recovery (`catch`, `catch_if`, `or_else`, `retry`) handles a cause whose reasons are
-/// failures and interruptions; a cause with any defect bypasses it and needs
-/// [`catch_defect`](crate::Effect::catch_defect) or [`catch_cause`](crate::Effect::catch_cause).
+/// Typed recovery (`catch`, `catch_if`, `or`, `or_else`, `retry`) handles a cause whose reasons
+/// are failures and interruptions; a cause with any defect bypasses it and needs
+/// [`catch_defect`](crate::Effectful::catch_defect) or
+/// [`catch_cause`](crate::Effectful::catch_cause).
+///
+/// A cause is an [`Error`] whose message lists every reason, and iterating it yields its
+/// reasons in order.
 ///
 /// ```
-/// use effect_std::{Cause, Defect};
+/// use effect_std::{Cause, Defect, Reason};
 ///
 /// let cause = Cause::fail("not found").combine(Cause::die(Defect::new("bug")));
-/// assert!(cause.has_fails() && cause.has_dies());
-/// assert_eq!(cause.find_error_option(), Some(&"not found"));
+/// assert!(cause.has_failure() && cause.has_defect() && !cause.has_interruption());
+/// assert_eq!(cause.first_error(), Some(&"not found"));
+/// assert_eq!(cause.first_defect().map(Defect::message), Some("bug"));
+/// assert!(matches!(cause.reasons(), [Reason::Fail(_), Reason::Die(_)]));
 /// assert_eq!(cause.map_error(str::len).failures().collect::<Vec<_>>(), vec![&9]);
 /// ```
 #[derive(Debug, Clone)]
@@ -45,7 +53,7 @@ impl<E> Cause<E> {
     /// A cause with no reasons.
     #[must_use]
     pub fn empty() -> Self {
-        Self::from_reasons(Vec::new())
+        Self { reasons: Vec::new(), annotations: CauseAnnotations::default() }
     }
 
     /// A typed failure.
@@ -68,8 +76,8 @@ impl<E> Cause<E> {
 
     /// A cause holding `reasons` in order.
     #[must_use]
-    pub fn from_reasons(reasons: Vec<Reason<E>>) -> Self {
-        Self { reasons, annotations: CauseAnnotations::default() }
+    pub fn from_reasons(reasons: impl IntoIterator<Item = Reason<E>>) -> Self {
+        Self { reasons: reasons.into_iter().collect(), annotations: CauseAnnotations::default() }
     }
 
     pub(crate) fn from_parts(reasons: Vec<Reason<E>>, annotations: CauseAnnotations) -> Self {
@@ -128,30 +136,31 @@ impl<E> Cause<E> {
 
     /// Whether any reason is a typed failure.
     #[must_use]
-    pub fn has_fails(&self) -> bool {
+    pub fn has_failure(&self) -> bool {
         self.failures().next().is_some()
     }
 
     /// Whether any reason is a defect.
     #[must_use]
-    pub fn has_dies(&self) -> bool {
+    pub fn has_defect(&self) -> bool {
         self.defects().next().is_some()
     }
 
     /// Whether any reason is an interruption.
     #[must_use]
-    pub fn has_interrupts(&self) -> bool {
+    pub fn has_interruption(&self) -> bool {
         self.interruptions().next().is_some()
     }
 
     /// Whether the cause has reasons and every one is an interruption.
     #[must_use]
-    pub fn has_interrupts_only(&self) -> bool {
+    pub fn is_interrupted_only(&self) -> bool {
         !self.reasons.is_empty()
             && self.reasons.iter().all(|reason| matches!(reason, Reason::Interrupt { .. }))
     }
 
     /// The typed failures, in order.
+    #[must_use = "iterators are lazy and do nothing unless consumed"]
     pub fn failures(&self) -> impl Iterator<Item = &E> {
         self.reasons.iter().filter_map(|reason| match reason {
             Reason::Fail(error) => Some(error),
@@ -160,6 +169,7 @@ impl<E> Cause<E> {
     }
 
     /// The defects, in order.
+    #[must_use = "iterators are lazy and do nothing unless consumed"]
     pub fn defects(&self) -> impl Iterator<Item = &Defect> {
         self.reasons.iter().filter_map(|reason| match reason {
             Reason::Die(defect) => Some(defect),
@@ -180,19 +190,23 @@ impl<E> Cause<E> {
         self.interruptions().flatten().collect()
     }
 
-    /// The first typed failure.
-    ///
-    /// # Errors
-    ///
-    /// Returns the cause itself when it holds no typed failure.
-    pub fn find_error(&self) -> Result<&E, &Self> {
-        self.failures().next().ok_or(self)
-    }
-
     /// The first typed failure, if any.
     #[must_use]
-    pub fn find_error_option(&self) -> Option<&E> {
+    pub fn first_error(&self) -> Option<&E> {
         self.failures().next()
+    }
+
+    /// The first defect, if any.
+    #[must_use]
+    pub fn first_defect(&self) -> Option<&Defect> {
+        self.defects().next()
+    }
+
+    /// The first interruption, if any: `Some(Some(fiber_id))` when a fiber interrupted, and
+    /// `Some(None)` when the interruption came from outside any fiber.
+    #[must_use]
+    pub fn first_interrupt(&self) -> Option<Option<FiberId>> {
+        self.interruptions().next()
     }
 
     /// Moves the first typed failure out.
@@ -212,21 +226,6 @@ impl<E> Cause<E> {
         }
     }
 
-    /// The first defect.
-    ///
-    /// # Errors
-    ///
-    /// Returns the cause itself when it holds no defect.
-    pub fn find_defect(&self) -> Result<&Defect, &Self> {
-        self.defects().next().ok_or(self)
-    }
-
-    /// The first interruption: `Some(fiber_id)` when the cause was interrupted.
-    #[must_use]
-    pub fn find_interrupt(&self) -> Option<Option<FiberId>> {
-        self.interruptions().next()
-    }
-
     /// The cause with every typed failure transformed by `f`; defects and interruptions are kept.
     #[must_use]
     pub fn map_error<E2>(self, mut f: impl FnMut(E) -> E2) -> Cause<E2> {
@@ -244,7 +243,7 @@ impl<E> Cause<E> {
 
     /// Whether typed recovery handles this cause: it has a typed failure and no defect.
     pub(crate) fn is_recoverable(&self) -> bool {
-        self.has_fails() && !self.has_dies()
+        self.has_failure() && !self.has_defect()
     }
 }
 
@@ -305,15 +304,110 @@ impl<E: fmt::Debug> fmt::Display for Cause<E> {
     }
 }
 
+impl<E: fmt::Debug> Error for Cause<E> {}
+
+/// The empty cause, like [`Cause::empty`].
+impl<E> Default for Cause<E> {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+/// The reasons, by value and in order.
+impl<E> IntoIterator for Cause<E> {
+    type Item = Reason<E>;
+    type IntoIter = vec::IntoIter<Reason<E>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.reasons.into_iter()
+    }
+}
+
+/// The reasons, in order.
+impl<'a, E> IntoIterator for &'a Cause<E> {
+    type Item = &'a Reason<E>;
+    type IntoIter = slice::Iter<'a, Reason<E>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.reasons.iter()
+    }
+}
+
 /// Graceful completion: the signal that ends a `Queue`, a `Schedule`, or a stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Done<A = ()>(pub A);
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error;
+
     use effect_rt::{Defect, FiberId};
 
     use super::{Cause, Reason};
+
+    fn mixed() -> Cause<&'static str> {
+        Cause::interrupt(None)
+            .combine(Cause::fail("first"))
+            .combine(Cause::die(Defect::new("bug")))
+            .combine(Cause::fail("second"))
+            .combine(Cause::interrupt(Some(FiberId::new(3))))
+    }
+
+    #[test]
+    fn first_lookups_find_the_earliest_reason_of_each_kind() {
+        let cause = mixed();
+        assert_eq!(cause.first_error(), Some(&"first"));
+        assert_eq!(cause.first_defect().map(Defect::message), Some("bug"));
+        assert_eq!(cause.first_interrupt(), Some(None));
+
+        let empty = Cause::<&str>::empty();
+        assert_eq!(empty.first_error(), None);
+        assert!(empty.first_defect().is_none());
+        assert_eq!(empty.first_interrupt(), None);
+    }
+
+    #[test]
+    fn predicates_report_each_kind_of_reason() {
+        let cause = mixed();
+        assert!(cause.has_failure() && cause.has_defect() && cause.has_interruption());
+        assert!(!cause.is_interrupted_only());
+
+        let interrupted = Cause::<u8>::interrupt(None).combine(Cause::interrupt(None));
+        assert!(interrupted.is_interrupted_only() && interrupted.has_interruption());
+        assert!(!interrupted.has_failure() && !interrupted.has_defect());
+        assert!(!Cause::<u8>::empty().is_interrupted_only());
+    }
+
+    #[test]
+    fn the_default_cause_is_empty() {
+        assert!(Cause::<String>::default().is_empty());
+    }
+
+    #[test]
+    fn from_reasons_accepts_any_iterator_and_iterating_returns_them_in_order() {
+        let reasons = [Reason::Fail(1), Reason::Interrupt { fiber_id: None }, Reason::Fail(2)];
+        let cause = Cause::from_reasons(reasons);
+        let borrowed: Vec<_> =
+            (&cause).into_iter().map(|reason| matches!(reason, Reason::Fail(_))).collect();
+        assert_eq!(borrowed, [true, false, true]);
+
+        let failures: Vec<u8> = cause
+            .into_iter()
+            .filter_map(|reason| match reason {
+                Reason::Fail(error) => Some(error),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(failures, [1, 2]);
+    }
+
+    #[test]
+    fn a_cause_is_an_error_describing_every_reason() {
+        let error: Box<dyn Error> =
+            Box::new(Cause::fail("missing").combine(Cause::interrupt(None)));
+        assert_eq!(error.to_string(), "failed with \"missing\"; interrupted");
+        assert!(error.source().is_none());
+    }
 
     #[test]
     fn into_error_moves_the_first_failure_out() {

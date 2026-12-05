@@ -7,7 +7,6 @@
 mod entry;
 mod format;
 mod level;
-mod locally;
 mod logger;
 mod logging;
 mod tracer;

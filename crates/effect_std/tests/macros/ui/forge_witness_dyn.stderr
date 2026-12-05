@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+ --> tests/macros/ui/forge_witness_dyn.rs:7:46
+  |
+7 |     let _made = ServiceWitness::<dyn Store>::new();
+  |                                              ^^^ private associated function
+  |
+ ::: src/requirements.rs
+  |
+  |     pub(crate) const fn new() -> Self {
+  |     --------------------------------- private associated function defined here

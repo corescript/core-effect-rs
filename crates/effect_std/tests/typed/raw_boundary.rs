@@ -1,5 +1,7 @@
-use effect_std::runtime::{RawEffect, RawExit, RawFailure, RawValue};
-use effect_std::{Effect, RunError, TypeMismatchDefect};
+use effect_std::runtime::{
+    Effect as RawEffect, Exit as RawExit, Failure as RawFailure, Value as RawValue,
+};
+use effect_std::{Effect, Effectful, RunError, TypeMismatchDefect};
 
 #[tokio::test]
 async fn typed_effects_round_trip_through_the_raw_layer() {
@@ -28,5 +30,5 @@ async fn a_failure_of_the_wrong_type_at_the_boundary_is_a_type_mismatch_defect()
 
     let Err(RunError::Defect(cause)) = asserted.run().await else { panic!("expected a defect") };
     assert!(cause.defects().any(|defect| defect.payload::<TypeMismatchDefect>().is_some()));
-    assert!(!cause.has_fails());
+    assert!(!cause.has_failure());
 }

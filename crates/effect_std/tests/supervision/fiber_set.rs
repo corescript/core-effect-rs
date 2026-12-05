@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 
-use effect_std::{Effect, FiberSet, NoRequirements, RunError, ScopedEffect};
+use effect_std::{Effect, Effectful, FiberSet, NoRequirements, RunError, ScopedEffect};
 
 use crate::support::{Gate, Log, Plain, entries, until_interrupted};
 
@@ -30,7 +30,8 @@ async fn closing_the_scope_interrupts_every_fiber_in_the_set() {
     let mut interrupted = entries(&log);
     interrupted.sort();
     assert_eq!(interrupted, vec!["first interrupted", "second interrupted"]);
-    assert_eq!(set.size::<Infallible, _>().run().await.ok(), Some(0));
+    assert_eq!(set.len::<Infallible, _>().run().await.ok(), Some(0));
+    assert_eq!(set.is_empty::<Infallible, _>().run().await.ok(), Some(true));
 }
 
 #[tokio::test]
@@ -40,7 +41,7 @@ async fn join_fails_with_the_first_failure_without_taking_it_from_the_fiber() {
         Effect::scoped(FiberSet::make().flat_map(|set: FiberSet<(), &'static str>| {
             let joined = set
                 .run(Effect::fail("broken"))
-                .flat_map(move |fiber| set.join().either().zip(fiber.join().either()));
+                .flat_map(move |fiber| set.join().result().zip(fiber.join().result()));
             ScopedEffect::from(joined)
         }));
 
@@ -66,11 +67,28 @@ async fn a_finished_fiber_leaves_the_set() {
     let program: Plain<(usize, usize)> =
         Effect::scoped(FiberSet::make().flat_map(|set: FiberSet<u32, Infallible>| {
             let finished = set.run(Effect::succeed(7)).flat_map(|fiber| fiber.join());
-            let sizes = finished.zip_right(set.size()).zip(set.await_empty().zip_right(set.size()));
+            let sizes = finished.zip_right(set.len()).zip(set.await_empty().zip_right(set.len()));
             ScopedEffect::from(sizes)
         }));
 
     assert_eq!(program.run().await.ok(), Some((0, 0)));
+}
+
+#[tokio::test]
+async fn is_empty_reports_whether_the_set_holds_a_fiber() {
+    let program: Plain<(bool, (bool, bool))> =
+        Effect::scoped(FiberSet::make().flat_map(|set: FiberSet<u32, Infallible>| {
+            let (started, release) = (Gate::new(), Gate::new());
+            let before = set.is_empty();
+            let running = set
+                .run(started.opening().zip_right(release.wait()).as_value(7))
+                .zip_right(started.wait())
+                .zip_right(set.is_empty());
+            let finished = release.opening().zip_right(set.await_empty()).zip_right(set.is_empty());
+            ScopedEffect::from(before.zip(running.zip(finished)))
+        }));
+
+    assert_eq!(program.run().await.ok(), Some((true, (false, true))));
 }
 
 #[tokio::test]

@@ -3,33 +3,33 @@
 use std::sync::Arc;
 
 use crate::defect::Defect;
-use crate::effect::RawEffect;
-use crate::exit::RawExit;
+use crate::effect::Effect;
+use crate::exit::Exit;
 use crate::primitives::queue::Inner;
 use crate::primitives::queue::state::Enqueued;
 use crate::primitives::wait::{Slot, wait_until};
-use crate::value::RawValue;
+use crate::value::Value;
 
 /// An effect that offers `items` and waits, interruptibly, until the queue has taken or turned
 /// away each one; `verdict` builds its exit from the items turned away. `None` means the
 /// offer's items already moved into the queue.
 pub(super) fn suspend(
     inner: &Arc<Inner>,
-    items: Option<Vec<RawValue>>,
-    verdict: fn(Vec<RawValue>) -> RawExit,
-) -> RawEffect {
+    items: Option<Vec<Value>>,
+    verdict: fn(Vec<Value>) -> Exit,
+) -> Effect {
     let Some(items) = items else {
-        return RawEffect::die(Defect::new("a suspended queue offer lost its items"));
+        return Effect::die(Defect::new("a suspended queue offer lost its items"));
     };
     let slot = Arc::new(Slot::new(items));
     let inner = Arc::clone(inner);
-    RawEffect::from_future(move || {
+    Effect::from_future(move || {
         let (inner, items) = (Arc::clone(&inner), slot.take().unwrap_or_default());
         async move { verdict(wait_for_room(inner, items).await) }
     })
 }
 
-async fn wait_for_room(inner: Arc<Inner>, items: Vec<RawValue>) -> Vec<RawValue> {
+async fn wait_for_room(inner: Arc<Inner>, items: Vec<Value>) -> Vec<Value> {
     let ticket = match inner.update(|state| state.offer_or_enqueue(items)) {
         Enqueued::Settled(rejected) => return rejected,
         Enqueued::Waiting(ticket) => ticket,
@@ -47,7 +47,7 @@ struct SuspendedOffer {
 }
 
 impl SuspendedOffer {
-    fn try_settle(&mut self) -> Option<Vec<RawValue>> {
+    fn try_settle(&mut self) -> Option<Vec<Value>> {
         let ticket = self.ticket;
         let rejected = self.inner.update(|state| state.settled(ticket));
         self.settled = rejected.is_some();

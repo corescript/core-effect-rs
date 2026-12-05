@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
 use super::{Enqueued, Offered, State};
-use crate::cause::RawCause;
+use crate::cause::Cause;
 use crate::primitives::queue::QueueStrategy;
-use crate::value::RawValue;
+use crate::value::Value;
 
-fn item(n: u8) -> RawValue {
-    RawValue::owned(n)
+fn item(n: u8) -> Value {
+    Value::owned(n)
 }
 
-fn numbers(items: impl IntoIterator<Item = RawValue>) -> Vec<u8> {
+fn numbers(items: impl IntoIterator<Item = Value>) -> Vec<u8> {
     items.into_iter().filter_map(|item| item.take::<u8>().ok()).collect()
 }
 
@@ -28,7 +28,7 @@ fn take(state: &mut State) -> Option<u8> {
 }
 
 fn ended() -> super::CauseFn {
-    Arc::new(RawCause::empty)
+    Arc::new(Cause::empty)
 }
 
 #[test]

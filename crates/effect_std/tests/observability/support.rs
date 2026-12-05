@@ -4,8 +4,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use effect_std::runtime::{BoxFuture, Clock};
 use effect_std::{
-    Context, Effect, Exit, FiberId, LogEntry, Logger, NoRequirements, RunError, TraceSpan, Tracer,
-    references,
+    Context, Effect, Effectful, Exit, FiberId, LogEntry, Logger, NoRequirements, RunError,
+    TraceSpan, Tracer, references,
 };
 use tokio::sync::watch;
 
@@ -87,7 +87,7 @@ impl Tracer for RecordingTracer {
     fn span_ended(&self, span: &TraceSpan, ended_at: SystemTime, exit: &Exit<(), ()>) {
         let outcome = if exit.is_success() {
             "succeeded"
-        } else if exit.has_interrupts() {
+        } else if exit.has_interruption() {
             "interrupted"
         } else {
             "failed"

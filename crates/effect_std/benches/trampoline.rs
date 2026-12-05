@@ -8,7 +8,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use effect_std::{Effect, effect};
+use effect_std::{Effect, Effectful, effect};
 
 const STEPS: u32 = 1_000_000;
 const RUNS: usize = 5;

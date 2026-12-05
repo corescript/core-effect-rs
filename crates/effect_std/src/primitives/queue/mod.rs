@@ -6,7 +6,7 @@ use std::error::Error;
 use std::fmt;
 use std::marker::PhantomData;
 
-use effect_rt::{QueueStrategy, RawQueue};
+use effect_rt::{Queue as RawQueue, QueueStrategy};
 
 use crate::effect::Effect;
 use crate::primitives::raw::sync;
@@ -56,7 +56,7 @@ impl<E: Error + 'static> Error for QueueError<E> {
 /// each taker. Clones share the queue.
 ///
 /// ```
-/// use effect_std::{Dequeue, Effect, Enqueue, Queue, QueueError};
+/// use effect_std::{Dequeue, Effect, Effectful, Enqueue, Queue, QueueError};
 ///
 /// # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
 /// let program: Effect<(Vec<u8>, bool), QueueError<String>> = Effect::generator(|y| async move {
@@ -64,7 +64,7 @@ impl<E: Error + 'static> Error for QueueError<E> {
 ///     y.run(queue.offer_all([1, 2, 3])).await;
 ///     y.run(queue.end()).await;
 ///     let items = y.run(queue.take_all()).await;
-///     let after_end = y.run(queue.take().either()).await;
+///     let after_end = y.run(queue.take().result()).await;
 ///     Ok((items, matches!(after_end, Err(QueueError::Done))))
 /// });
 /// assert_eq!(program.run().await.ok(), Some((vec![1, 2, 3], true)));
@@ -82,32 +82,34 @@ where
 {
     /// An effect that creates a queue holding at most `capacity` items, applying `strategy`
     /// when full.
-    #[must_use]
     pub fn make<E2, R>(capacity: usize, strategy: QueueStrategy) -> Effect<Self, E2, R> {
-        sync(move || Self::from_raw(RawQueue::new(Some(capacity), strategy)))
+        sync(move || Self::new(capacity, strategy))
+    }
+
+    /// A queue holding at most `capacity` items, applying `strategy` when full, created
+    /// synchronously outside any effect.
+    #[must_use]
+    pub fn new(capacity: usize, strategy: QueueStrategy) -> Self {
+        Self::from_raw(RawQueue::new(Some(capacity), strategy))
     }
 
     /// An effect that creates a queue whose offers wait while it holds `capacity` items.
-    #[must_use]
     pub fn bounded<E2, R>(capacity: usize) -> Effect<Self, E2, R> {
         Self::make(capacity, QueueStrategy::Suspend)
     }
 
     /// An effect that creates a queue without a capacity; offers never wait.
-    #[must_use]
     pub fn unbounded<E2, R>() -> Effect<Self, E2, R> {
         sync(|| Self::from_raw(RawQueue::new(None, QueueStrategy::Suspend)))
     }
 
     /// An effect that creates a queue that rejects offers while it holds `capacity` items.
-    #[must_use]
     pub fn dropping<E2, R>(capacity: usize) -> Effect<Self, E2, R> {
         Self::make(capacity, QueueStrategy::Dropping)
     }
 
     /// An effect that creates a queue that drops its oldest item to accept an offer while it
     /// holds `capacity` items.
-    #[must_use]
     pub fn sliding<E2, R>(capacity: usize) -> Effect<Self, E2, R> {
         Self::make(capacity, QueueStrategy::Sliding)
     }
@@ -119,24 +121,21 @@ where
     }
 
     /// Succeeds with how many items the queue holds; `0` once it is done.
-    #[must_use]
-    pub fn size<E2, R>(&self) -> Effect<usize, E2, R> {
+    pub fn len<E2, R>(&self) -> Effect<usize, E2, R> {
         let raw = self.raw.clone();
-        sync(move || raw.size_unsafe())
+        sync(move || raw.len_sync())
     }
 
     /// Succeeds with whether the queue holds no items.
-    #[must_use]
     pub fn is_empty<E2, R>(&self) -> Effect<bool, E2, R> {
         let raw = self.raw.clone();
-        sync(move || raw.size_unsafe() == 0)
+        sync(move || raw.len_sync() == 0)
     }
 
     /// Succeeds with whether the queue holds as many items as its capacity.
-    #[must_use]
     pub fn is_full<E2, R>(&self) -> Effect<bool, E2, R> {
         let raw = self.raw.clone();
-        sync(move || raw.capacity() == Some(raw.size_unsafe()))
+        sync(move || raw.capacity() == Some(raw.len_sync()))
     }
 }
 

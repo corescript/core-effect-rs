@@ -5,9 +5,10 @@
 ///
 /// The body is ordinary Rust that ends with a `Result<A, E>`: `?`, `return`, `match`, loops, and
 /// borrows work unchanged. Inside it, [`yield_!`](crate::yield_) runs an effect and evaluates to
-/// its value, and `yield_!(Service)` evaluates to that service from the environment. Every
-/// yielded effect shares the body's failure type and environment. A leading `"span_name",` runs
-/// the effect inside that span, as [`Effect::with_span`](crate::Effect::with_span) does.
+/// its value, and `yield_!(Service)` or `yield_!(dyn Service)` evaluates to that service from the
+/// environment. Every yielded effect shares the body's failure type and environment. A leading
+/// `"span_name",` runs the effect inside that span, as
+/// [`Effectful::with_span`](crate::Effectful::with_span) does.
 ///
 /// The macro writes the closure of [`Effect::generator`](crate::Effect::generator) for you.
 ///
@@ -57,7 +58,8 @@ macro_rules! effect {
 /// in reverse order.
 ///
 /// The body is that of [`effect!`](crate::effect), captures included; its `yield_!` also takes a
-/// [`ScopedEffect`](crate::ScopedEffect), which acquires into the body's scope. The macro expands
+/// [`ScopedEffect`](crate::ScopedEffect), or any [`Effectful`](crate::Effectful) value scoped
+/// like one, which acquires into the body's scope. The macro expands
 /// to [`Effect::scoped`](crate::Effect::scoped) of a
 /// [`ScopedEffect::generator`](crate::ScopedEffect::generator).
 ///
@@ -125,9 +127,12 @@ macro_rules! scoped_effect {
 /// - `yield_!(Service)`, a path whose last segment is an UpperCamelCase name, evaluates to the
 ///   service from the environment, an `Arc<Service>`; the body's environment must prove
 ///   `Has<Service>`.
-/// - `yield_!(effect)` runs `effect`, which shares the body's failure type and environment. In
-///   a scoped body `effect` may also be a [`ScopedEffect`](crate::ScopedEffect), which acquires
-///   into the body's scope; its type decides which.
+/// - `yield_!(dyn Service)`, the trait object of a trait service, evaluates to the service as an
+///   `Arc<dyn Service>`; the body's environment must prove `Has<dyn Service>`.
+/// - `yield_!(effect)` runs `effect`, any [`Effectful`](crate::Effectful) value that shares the
+///   body's failure type and environment. In a scoped body `effect` may also be a
+///   [`ScopedEffect`](crate::ScopedEffect), which acquires into the body's scope; elsewhere a
+///   scoped effect is a compile error, since nothing would release what it acquires.
 ///
 /// The enclosing macro rewrites `yield_!` before it expands, so this macro only expands outside
 /// such a body, where it is a compile error:
@@ -140,21 +145,38 @@ macro_rules! scoped_effect {
 /// use std::sync::Arc;
 /// use effect_std::prelude::*;
 ///
-/// #[service("example/Greeter")]
+/// #[service]
 /// struct Greeter {
 ///     greeting: &'static str,
 /// }
 ///
-/// fn greet<R: Has<Greeter>>() -> Effect<String, std::convert::Infallible, R> {
-///     effect! {
-///         let greeter: Arc<Greeter> = yield_!(Greeter);
-///         let name = yield_!(Effect::succeed("Ada"));
-///         Ok(format!("{}, {name}", greeter.greeting))
+/// #[service]
+/// trait Names: Send + Sync {
+///     fn name(&self) -> &'static str;
+/// }
+///
+/// struct Ada;
+///
+/// impl Names for Ada {
+///     fn name(&self) -> &'static str {
+///         "Ada"
 ///     }
 /// }
 ///
-/// let program = greet().provide_service(Greeter { greeting: "Hello" });
-/// assert_eq!(program.run_sync().ok().as_deref(), Some("Hello, Ada"));
+/// fn greet<R: Has<Greeter> + Has<dyn Names>>() -> Effect<String, std::convert::Infallible, R> {
+///     effect! {
+///         let greeter: Arc<Greeter> = yield_!(Greeter);
+///         let names: Arc<dyn Names> = yield_!(dyn Names);
+///         let punctuation = yield_!(Effect::succeed("!"));
+///         Ok(format!("{}, {}{punctuation}", greeter.greeting, names.name()))
+///     }
+/// }
+///
+/// let program = greet().provide(merge_layers!(
+///     Greeter { greeting: "Hello" }.into_layer(),
+///     dyn Names => Ada.into_layer(),
+/// ));
+/// assert_eq!(program.run_sync().ok().as_deref(), Some("Hello, Ada!"));
 /// ```
 #[macro_export]
 macro_rules! yield_ {
@@ -169,12 +191,14 @@ macro_rules! yield_ {
 /// Merges single-service layers into one layer that provides all their services.
 ///
 /// Each argument is a `Layer<Single<S>, E, In>`, all with the same `E` and `In`. The macro needs
-/// each service type: write `Service => layer`, or let it read the type from a call of an
-/// associated function, `CartStore::layer(…)`, or from the service a `Layer::succeed(…)` call
-/// provides. The merged environment is a type local to the expansion, proved by the layers'
-/// witnesses like an [`#[environment]`](crate::environment): effects generic over their
-/// environment take it on, but it cannot be named, and services must be named by types outside
-/// the enclosing function's generic parameters. Listing a service twice is a compile error.
+/// each service type: write `Service => layer`, or `dyn Service => layer` for a trait service,
+/// or let it read a struct or enum service from a call of an associated function,
+/// `CartStore::layer(…)` or `CartStore { … }.into_layer()`, or from the service a
+/// `Layer::succeed(…)` call provides. The merged environment is a type local to the expansion,
+/// proved by the layers' witnesses like a [`#[layer]`](crate::layer) struct: effects generic over
+/// their environment take it on, but it cannot be named, and services must be named by types
+/// outside the enclosing function's generic parameters. Listing a service twice is a compile
+/// error.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -212,11 +236,15 @@ macro_rules! merge_layers {
 /// proves `Has<B> + Has<C>`. Requiring any service besides `Service`, `B`, and `C` is a compile
 /// error. `effect` must still be generic over its environment, as a call of a function generic
 /// over `R` is; an effect with a concrete environment uses
-/// [`Effect::provide_service`](crate::Effect::provide_service) instead.
+/// [`Effectful::provide_service`](crate::Effectful::provide_service) instead.
+///
+/// A trait service is provided shared: in `provide_service!(dyn Service => value, …)`, `value`
+/// is an `Arc` of any implementation, `Arc::new(implementation)`, and `remaining:` lists trait
+/// services as `dyn B`.
 ///
 /// `Service =>` can be left out when `value` is a struct literal or a call of an associated
-/// function of the service type, and `remaining:` when nothing remains. Services must be named
-/// by types outside the enclosing function's generic parameters.
+/// function of a struct or enum service type, and `remaining:` when nothing remains. Services
+/// must be named by types outside the enclosing function's generic parameters.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -252,14 +280,14 @@ macro_rules! provide_service {
 /// `provide!([A, B] => layer, in: effect, remaining: [C])` builds `layer`, which provides `A`
 /// and `B`, and provides them to `effect`, evaluating to the same effect generic over any
 /// environment that proves `Has<C>`. Requiring any service besides those listed is a compile
-/// error, and so is a layer that does not provide each service listed before `=>`. A layer of
-/// one service can be written `A => layer`, or just `layer` when it is a call of an associated
-/// function of the service type, `A::layer(…)`; `remaining:` can be left out when nothing
-/// remains.
+/// error, and so is a layer that does not provide each service listed before `=>`. Trait services
+/// are listed as `dyn A`. A layer of one service can be written `A => layer`, or just `layer`
+/// when it is a call of an associated function of a struct or enum service type,
+/// `A::layer(…)`; `remaining:` can be left out when nothing remains.
 ///
 /// The layer must need nothing itself — `Layer<Out, E>`, with `E` the effect's failure type —
 /// so wire its own requirements with [`Layer::provide`](crate::Layer::provide) first. It is
-/// memoized as with [`Effect::provide`](crate::Effect::provide). As with
+/// memoized as with [`Effectful::provide`](crate::Effectful::provide). As with
 /// [`provide_service!`](crate::provide_service), `effect` must still be generic over its
 /// environment.
 ///
@@ -275,7 +303,7 @@ macro_rules! provide_service {
 /// #[service("example/Punctuation")]
 /// struct Punctuation(&'static str);
 ///
-/// #[environment]
+/// #[layer]
 /// struct Words(Greeter, Audience);
 ///
 /// fn greet<R>() -> Effect<String, std::convert::Infallible, R>

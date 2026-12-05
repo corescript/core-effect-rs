@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use effect_std::runtime::RawAwaitInsideEffectGenDefect;
-use effect_std::{Effect, RunError, TypeMismatchDefect};
+use effect_std::{Effect, Effectful, RunError, TypeMismatchDefect};
 
 #[derive(Debug, PartialEq, Eq)]
 enum CheckoutError {
