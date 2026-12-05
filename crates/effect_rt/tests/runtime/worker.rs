@@ -3,6 +3,7 @@ use std::io::ErrorKind;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::task::{Context as TaskContext, Poll, Wake, Waker};
 use std::thread;
 
 use effect_rt::{Context, Effect, Exit, Fiber, ForkOptions, Latch, Value, Worker};
@@ -331,4 +332,135 @@ async fn effects_on_a_worker_can_run_local_tasks_on_its_thread() {
     let exit = worker.run(local_work, Context::empty()).await;
     assert_eq!(success::<(i32, Option<String>)>(exit), (42, Some(String::from("local-worker"))));
     worker.shutdown().await;
+}
+
+#[tokio::test]
+async fn work_started_from_outside_while_the_worker_drains_is_refused_at_once() {
+    let (draining, release) = (Gate::new(), Gate::new());
+    let worker = Worker::new("draining-worker").expect("starts");
+    let probe = worker.run_fork(Effect::unit(), Context::empty());
+    assert!(finished(&probe).await.is_success());
+    let captured = probe.context();
+    let watcher = worker.run_fork(Effect::never().ensuring(draining.opening()), Context::empty());
+    let holding = worker.run_fork(release.wait().uninterruptible(), Context::empty());
+
+    let mut stopping = pin!(worker.shutdown());
+    tokio::select! {
+        biased;
+        () = &mut stopping => panic!("shutdown finished while a fiber was still draining"),
+        () = draining.opened() => {}
+    }
+    let through_context = effect_rt::run_fork(Effect::never().uninterruptible(), captured);
+    assert!(
+        through_context.is_done(),
+        "a fiber started through a captured context joined the drain"
+    );
+    assert!(failure(finished(&through_context).await).has_defect());
+    let through_worker = worker.run_fork(Effect::unit(), Context::empty());
+    assert!(failure(finished(&through_worker).await).has_defect());
+
+    release.open();
+    assert!(tokio::time::timeout(PATIENCE, stopping).await.is_ok(), "shutdown never finished");
+    assert!(failure(finished(&holding).await).is_interrupted_only());
+    assert!(failure(finished(&watcher).await).is_interrupted_only());
+}
+
+#[tokio::test]
+async fn shutdown_admits_and_awaits_fibers_that_finalizers_fork_while_draining() {
+    let (log, entered, forked, release) = (Log::default(), Gate::new(), Gate::new(), Gate::new());
+    let child = release.wait().zip_right(record(&log, "child done")).uninterruptible();
+    let finalizer = child.fork_daemon(ForkOptions::new()).zip_right(forked.opening());
+    let effect = entered.opening().zip_right(Effect::never()).ensuring(finalizer);
+    let worker = Worker::new("forking-finalizer-worker").expect("starts");
+    let fiber = worker.run_fork(effect, Context::empty());
+    entered.opened().await;
+
+    let mut stopping = pin!(worker.shutdown());
+    tokio::select! {
+        biased;
+        () = &mut stopping => panic!("shutdown finished before the finalizer forked"),
+        () = forked.opened() => {}
+    }
+    release.open();
+    assert!(tokio::time::timeout(PATIENCE, stopping).await.is_ok(), "shutdown never finished");
+    assert!(failure(finished(&fiber).await).is_interrupted_only());
+    assert_eq!(entries(&log), vec!["child done"]);
+}
+
+/// Wakes a parked thread.
+struct Unpark(thread::Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Runs `future` to completion on this thread, outside any runtime's scheduler.
+fn block_on<F: Future>(future: F) -> F::Output {
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut cx = TaskContext::from_waker(&waker);
+    let mut future = pin!(future);
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return output;
+        }
+        thread::park();
+    }
+}
+
+#[tokio::test]
+async fn shutdown_joins_the_worker_even_when_the_callers_runtime_refuses_blocking_work() {
+    let worker = Worker::new("refused-join-worker").expect("starts");
+    let other = worker.clone();
+    let stopped = tokio::runtime::Builder::new_current_thread().build().expect("starts");
+    let entering = stopped.handle().clone();
+    stopped.shutdown_background();
+    let (returned, first_returned) = tokio::sync::oneshot::channel();
+    thread::spawn(move || {
+        let _entered = entering.enter();
+        block_on(worker.shutdown());
+        returned.send(()).expect("the test is waiting");
+    });
+
+    let first = tokio::time::timeout(PATIENCE, first_returned).await;
+    assert!(first.is_ok(), "a shutdown on a runtime refusing blocking work never returned");
+    let later = tokio::time::timeout(PATIENCE, other.shutdown()).await;
+    assert!(later.is_ok(), "a later shutdown never returned");
+}
+
+#[tokio::test]
+async fn work_is_refused_from_the_moment_the_stop_is_requested() {
+    let (entered, release) = (Gate::new(), Release::default());
+    let _release = ReleaseOnDrop(release.clone());
+    let worker = Worker::new("busy-stopping-worker").expect("starts");
+    let probe = worker.run_fork(Effect::unit(), Context::empty());
+    assert!(finished(&probe).await.is_success());
+    let captured = probe.context();
+    let (entering, holding) = (entered.clone(), release.clone());
+    let busy = Effect::from_fn(move || {
+        entering.open();
+        holding.wait();
+        Exit::unit()
+    });
+    let blocker = worker.run_fork(busy, Context::empty());
+    entered.opened().await;
+
+    // The worker thread is busy, so only the request itself can close admission.
+    let mut stopping = pin!(worker.shutdown());
+    tokio::select! {
+        biased;
+        () = &mut stopping => panic!("shutdown finished while the worker thread was busy"),
+        () = std::future::ready(()) => {}
+    }
+    let through_worker = worker.run_fork(Effect::unit(), Context::empty());
+    assert!(through_worker.is_done(), "a run started after the stop request was admitted");
+    assert!(failure(finished(&through_worker).await).has_defect());
+    let through_context = effect_rt::run_fork(Effect::unit(), captured);
+    assert!(through_context.is_done(), "a fiber started after the stop request was admitted");
+    assert!(failure(finished(&through_context).await).has_defect());
+
+    release.open();
+    assert!(tokio::time::timeout(PATIENCE, stopping).await.is_ok(), "shutdown never finished");
+    assert!(blocker.is_done());
 }

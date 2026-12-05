@@ -176,3 +176,49 @@ async fn worker_futures_can_join_non_send_local_tasks() {
     assert_eq!(worker.run(local).await.unwrap(), 42);
     worker.shutdown().await;
 }
+
+#[tokio::test]
+async fn captured_worker_contexts_refuse_new_roots_while_shutdown_drains() {
+    struct Release(Deferred<()>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            let _ = self.0.done_sync(Exit::Success(()));
+        }
+    }
+
+    let worker = Worker::new("context-admission").unwrap();
+    let capture: Effect<Context<NoRequirements>> =
+        Effect::context_with(|context| Effect::succeed(context.clone()));
+    let context = worker.run(capture).await.unwrap();
+    let release = Deferred::<()>::new();
+    let _release = Release(release.clone());
+    let started = Deferred::<()>::new();
+    let blocker = started.succeed(()).zip_right(release.wait()).uninterruptible();
+    let block_worker = worker.clone();
+    let blocked = tokio::spawn(async move { block_worker.run_exit(blocker).await });
+    started.wait::<NoRequirements>().run().await.unwrap();
+
+    let watching = Deferred::<()>::new();
+    let draining = Deferred::<()>::new();
+    let watcher = watching
+        .succeed(())
+        .zip_right(Effect::<()>::never())
+        .ensuring(draining.succeed(()).discard());
+    let watch_worker = worker.clone();
+    let watched = tokio::spawn(async move { watch_worker.run_exit(watcher).await });
+    watching.wait::<NoRequirements>().run().await.unwrap();
+    let stop_worker = worker.clone();
+    let stopped = tokio::spawn(async move { stop_worker.shutdown().await });
+    draining.wait::<NoRequirements>().run().await.unwrap();
+
+    let late = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        Effect::<u32>::succeed(99).run_exit_with(context),
+    )
+    .await;
+    let _ = release.done_sync(Exit::Success(()));
+    let _ = blocked.await.unwrap();
+    let _ = watched.await.unwrap();
+    stopped.await.unwrap();
+    assert!(late.unwrap().cause().is_some_and(Cause::has_defect));
+}

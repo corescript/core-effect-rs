@@ -15,7 +15,7 @@ use crate::context::Context;
 use crate::defect::Defect;
 use crate::effect::Effect;
 use crate::exit::Exit;
-use crate::fiber::Fiber;
+use crate::fiber::{Fiber, current_fiber_id};
 use crate::fiber_id::FiberId;
 use crate::fork::spawn;
 use crate::references;
@@ -27,37 +27,69 @@ use crate::sync::lock;
 /// it, find the worker's [`Tracker`].
 const TRACKER: &str = "effect/rt/WorkerFibers";
 
-/// Starts tracking `fiber` when `context` is a worker's, as every fiber started on a worker is.
-pub(crate) fn track(context: &Context, fiber: &Arc<Fiber>) {
-    if let Some(tracker) = context.get_as::<Tracker>(TRACKER) {
-        tracker.track(fiber);
-    }
+/// Where a worker is in its life, which decides the fibers it admits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Admits every fiber.
+    Open,
+    /// Stopping: admits only fibers that the worker's own fibers start as they finish, such as
+    /// children forked by finalizers, and interrupts them at once.
+    Draining,
+    /// Stopped: every fiber has finished, and none is admitted.
+    Closed,
 }
 
-#[derive(Default)]
 struct Fibers {
     running: HashMap<FiberId, Arc<Fiber>>,
-    /// Set once the worker stops: it accepts no more work and interrupts each fiber that starts.
-    stopping: bool,
+    phase: Phase,
 }
 
-/// Every unfinished fiber of a worker, so stopping the worker can interrupt them all and wait
-/// for their finalizers.
-#[derive(Default)]
-struct Tracker {
+/// Every unfinished fiber of a worker, and whether the worker admits new ones, so stopping the
+/// worker can interrupt them all and wait for their finalizers.
+pub(crate) struct Tracker {
+    label: String,
     fibers: Mutex<Fibers>,
     /// Woken when the last running fiber finishes.
     settled: Notify,
 }
 
 impl Tracker {
-    fn track(self: &Arc<Self>, fiber: &Arc<Fiber>) {
-        let stopping = {
+    fn new(label: String) -> Self {
+        let fibers = Fibers { running: HashMap::new(), phase: Phase::Open };
+        Self { label, fibers: Mutex::new(fibers), settled: Notify::new() }
+    }
+
+    /// The tracker of the worker `context` belongs to, if any.
+    pub(crate) fn of(context: &Context) -> Option<Arc<Self>> {
+        context.get_as::<Self>(TRACKER)
+    }
+
+    /// Admits `fiber`, about to start with this worker's context, and tracks it until it
+    /// finishes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a defect, tracking nothing, once the worker is stopping, unless a fiber the worker
+    /// still tracks starts `fiber`, as a finalizer forking a fiber does while the worker drains;
+    /// such a fiber is admitted and interrupted at once.
+    pub(crate) fn admit(self: &Arc<Self>, fiber: &Arc<Fiber>) -> Result<(), Defect> {
+        let draining = {
             let mut fibers = lock(&self.fibers);
+            let draining = match fibers.phase {
+                Phase::Open => false,
+                Phase::Draining
+                    if current_fiber_id().is_some_and(|by| fibers.running.contains_key(&by)) =>
+                {
+                    true
+                }
+                Phase::Draining | Phase::Closed => {
+                    return Err(Defect::new(format!("the worker `{}` has shut down", self.label)));
+                }
+            };
             fibers.running.insert(fiber.id(), Arc::clone(fiber));
-            fibers.stopping
+            draining
         };
-        if stopping {
+        if draining {
             fiber.interrupt_fork(None);
         }
         let (tracker, id) = (Arc::downgrade(self), fiber.id());
@@ -66,6 +98,7 @@ impl Tracker {
                 tracker.finished(id);
             }
         }));
+        Ok(())
     }
 
     fn finished(&self, id: FiberId) {
@@ -79,35 +112,100 @@ impl Tracker {
         }
     }
 
-    fn is_stopping(&self) -> bool {
-        lock(&self.fibers).stopping
+    fn is_open(&self) -> bool {
+        lock(&self.fibers).phase == Phase::Open
     }
 
-    /// Stops accepting work, interrupts every fiber, including those that start meanwhile, and
-    /// waits until all have finished.
+    /// Stops admitting work from outside, at once, whatever the worker thread is doing.
+    fn close_admission(&self) {
+        let mut fibers = lock(&self.fibers);
+        if fibers.phase == Phase::Open {
+            fibers.phase = Phase::Draining;
+        }
+    }
+
+    /// Interrupts every fiber, including those admitted while they drain, and waits until all
+    /// have finished; then admits nothing more. Admission closed when the stop was requested.
     async fn stop(&self) {
-        let running: Vec<Arc<Fiber>> = {
-            let mut fibers = lock(&self.fibers);
-            fibers.stopping = true;
-            fibers.running.values().cloned().collect()
-        };
+        let running: Vec<Arc<Fiber>> = lock(&self.fibers).running.values().cloned().collect();
         for fiber in running {
             fiber.interrupt_fork(None);
         }
         loop {
             let mut settled = pin!(self.settled.notified());
             settled.as_mut().enable();
-            if lock(&self.fibers).running.is_empty() {
-                return;
+            {
+                // Closing under the lock that finds no fiber running, so none can slip in after.
+                let mut fibers = lock(&self.fibers);
+                if fibers.running.is_empty() {
+                    fibers.phase = Phase::Closed;
+                    return;
+                }
             }
             settled.await;
         }
     }
 }
 
+/// The worker thread's join, shared by every shutdown so that each waits for the same exit.
+struct ThreadJoin {
+    /// The worker thread, until a shutdown joins it.
+    thread: Mutex<Option<JoinHandle<()>>>,
+    /// Whether the thread has been joined. A join dropped before it ran notifies too, so
+    /// waiting shutdowns try again.
+    joined: watch::Sender<bool>,
+}
+
+impl ThreadJoin {
+    /// Joins the worker thread unless a shutdown already is: on the blocking pool of the Tokio
+    /// runtime running the caller, or on the caller's thread when no runtime runs it or its
+    /// runtime no longer runs blocking work.
+    fn start(self: &Arc<Self>) {
+        let Some(thread) = lock(&self.thread).take() else {
+            return;
+        };
+        let joining = Joining { thread: Some(thread), join: Arc::clone(self) };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            joining.finish();
+            return;
+        };
+        drop(runtime.spawn_blocking(move || joining.finish()));
+        // A runtime shutting down drops the join unrun, which hands the thread back.
+        let refused = lock(&self.thread).take();
+        if let Some(thread) = refused {
+            Joining { thread: Some(thread), join: Arc::clone(self) }.finish();
+        }
+    }
+}
+
+/// A join of the worker thread; dropped before it ran, it hands the thread back for another try.
+struct Joining {
+    thread: Option<JoinHandle<()>>,
+    join: Arc<ThreadJoin>,
+}
+
+impl Joining {
+    fn finish(mut self) {
+        if let Some(thread) = self.thread.take() {
+            // A worker thread runs no user code outside fibers, which catch panics, so its
+            // result says nothing a caller could act on.
+            drop(thread.join());
+        }
+        self.join.joined.send_replace(true);
+    }
+}
+
+impl Drop for Joining {
+    fn drop(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            *lock(&self.join.thread) = Some(thread);
+            self.join.joined.send_modify(|_| {});
+        }
+    }
+}
+
 /// What a worker's handles and its thread share.
 struct Shared {
-    label: String,
     /// The worker's scheduler, as the `effect/Scheduler` reference stores it.
     scheduler: Arc<dyn Any + Send + Sync>,
     tracker: Arc<Tracker>,
@@ -115,7 +213,9 @@ struct Shared {
 }
 
 impl Shared {
+    /// Closes admission at once, then has the worker thread interrupt and drain its fibers.
     fn request_stop(&self) {
+        self.tracker.close_admission();
         self.stop.send_replace(true);
     }
 
@@ -147,33 +247,9 @@ struct Handle {
     shared: Arc<Shared>,
     /// The worker thread, on which a shutdown only requests the stop.
     thread_id: ThreadId,
-    /// The worker thread until a shutdown starts joining it.
-    thread: Mutex<Option<JoinHandle<()>>>,
     /// Closes when the worker thread has finished its work.
     finished: watch::Receiver<()>,
-    /// Set once the worker thread has exited and been joined.
-    joined: Arc<watch::Sender<bool>>,
-}
-
-impl Handle {
-    /// Starts joining the worker thread unless a shutdown already has, off the caller's Tokio
-    /// worker thread when a Tokio runtime runs the caller, and sets `joined` once it has exited.
-    fn join_thread(&self) {
-        let Some(thread) = lock(&self.thread).take() else {
-            return;
-        };
-        let joined = Arc::clone(&self.joined);
-        let join = move || {
-            // A worker thread runs no user code outside fibers, which catch panics, so its
-            // result says nothing a caller could act on.
-            drop(thread.join());
-            joined.send_replace(true);
-        };
-        match tokio::runtime::Handle::try_current() {
-            Ok(runtime) => drop(runtime.spawn_blocking(join)),
-            Err(_) => join(),
-        }
-    }
+    join: Arc<ThreadJoin>,
 }
 
 impl Drop for Handle {
@@ -250,35 +326,31 @@ impl Worker {
         let runtime = Unstarted(Some(Builder::new_current_thread().enable_all().build()?));
         let (scheduler, driver) = FifoScheduler::new();
         let scheduler: Arc<dyn Scheduler> = Arc::new(scheduler);
+        let name = label.clone();
         let shared = Arc::new(Shared {
-            label,
             scheduler: Arc::new(scheduler),
-            tracker: Arc::default(),
+            tracker: Arc::new(Tracker::new(label)),
             stop: watch::channel(false).0,
         });
         let (finish_signal, finished) = watch::channel(());
         let serving = Arc::clone(&shared);
-        let thread = thread::Builder::new().name(shared.label.clone()).spawn(move || {
+        let thread = thread::Builder::new().name(name).spawn(move || {
             let mut runtime = runtime;
             if let Some(runtime) = runtime.0.take() {
                 runtime.block_on(LocalSet::new().run_until(serving.serve(driver)));
             }
             drop(finish_signal);
         })?;
-        let handle = Handle {
-            shared,
-            thread_id: thread.thread().id(),
-            thread: Mutex::new(Some(thread)),
-            finished,
-            joined: Arc::new(watch::channel(false).0),
-        };
+        let thread_id = thread.thread().id();
+        let join = ThreadJoin { thread: Mutex::new(Some(thread)), joined: watch::channel(false).0 };
+        let handle = Handle { shared, thread_id, finished, join: Arc::new(join) };
         Ok(Self { handle: Arc::new(handle) })
     }
 
     /// The worker's label, which also names its thread.
     #[must_use]
     pub fn label(&self) -> &str {
-        &self.handle.shared.label
+        &self.handle.shared.tracker.label
     }
 
     /// Starts `effect` on a new root fiber on this worker, with `context` and the worker's
@@ -286,33 +358,35 @@ impl Worker {
     ///
     /// The fiber starts at once, before the future is polled. Dropping the future before the
     /// fiber finishes interrupts the fiber, which still runs its finalizers on the worker. Once
-    /// the worker has shut down, the future completes with a defect.
+    /// the worker is shutting down, the future completes with a defect.
     pub fn run(&self, effect: Effect, context: Context) -> WorkerRunFuture {
         WorkerRunFuture { awaiting: Awaiting::new(self.run_fork(effect, context)) }
     }
 
     /// Starts `effect` on a new root fiber on this worker, as [`Worker::run`] does, and returns
-    /// the fiber without waiting. Once the worker has shut down, the fiber has already finished
-    /// with a defect.
+    /// the fiber without waiting. Once the worker is shutting down, the fiber has already
+    /// finished with a defect.
     #[must_use]
     pub fn run_fork(&self, effect: Effect, context: Context) -> Arc<Fiber> {
-        let shared = &self.handle.shared;
-        if shared.tracker.is_stopping() {
-            let defect = Defect::new(format!("the worker `{}` has shut down", shared.label));
-            return Fiber::finished(Exit::die(defect));
-        }
-        spawn(effect, shared.on_worker(context), None, true, false)
+        spawn(effect, self.handle.shared.on_worker(context), None, true, false)
     }
 
     /// Stops the worker: it accepts no more work, interrupts every fiber still running on it —
     /// those [`Worker::run`] and [`Worker::run_fork`] started and every fiber they forked,
-    /// daemons and detached fibers included, as well as any that start meanwhile — and waits for
-    /// all of them and their finalizers to finish before it stops its scheduler and its thread.
+    /// daemons and detached fibers included — and waits for all of them and their finalizers to
+    /// finish before it stops its scheduler and its thread.
+    ///
+    /// From the moment the stop is requested, new work finishes at once with a defect, whether
+    /// it comes through [`Worker::run`], [`Worker::run_fork`], or a context captured from one of
+    /// the worker's fibers. Only the worker's own unfinished fibers may still start fibers, as
+    /// finalizers forking cleanup work do; those are interrupted at once and awaited too.
     ///
     /// Called outside the worker, it completes once the worker's thread has exited, its
     /// thread-local destructors included; every call, concurrent ones and calls on clones
-    /// included, waits for that same exit. Waiting never blocks the caller's thread: the thread
-    /// is joined on Tokio's blocking pool when a Tokio runtime runs the caller.
+    /// included, waits for that same exit. The thread is joined on the blocking pool of the
+    /// Tokio runtime running the caller, so waiting does not block the caller's thread; with no
+    /// runtime, or one that is shutting down and no longer runs blocking work, it is joined on
+    /// the caller's thread.
     ///
     /// Called on the worker's own thread, as by an effect running on the worker, it requests the
     /// stop and completes at once, since the thread cannot wait for its own exit. The calling
@@ -328,10 +402,21 @@ impl Worker {
         // The worker thread never signals; finishing its work closes the channel. Waiting for
         // that first keeps the blocking pool free while the worker drains.
         while finished.changed().await.is_ok() {}
-        handle.join_thread();
-        let mut joined = handle.joined.subscribe();
-        // The handle keeps the sender alive, so the wait ends only once the thread is joined.
-        drop(joined.wait_for(|joined| *joined).await);
+        let mut joined = handle.join.joined.subscribe();
+        loop {
+            // Seen before starting, so a join dropped unrun from now on wakes this wait.
+            if *joined.borrow_and_update() {
+                return;
+            }
+            handle.join.start();
+            if *joined.borrow() {
+                return;
+            }
+            // The handle keeps the sender alive, so this waits for the join or a dropped one.
+            if joined.changed().await.is_err() {
+                return;
+            }
+        }
     }
 }
 
@@ -339,7 +424,7 @@ impl fmt::Debug for Worker {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Worker")
             .field("label", &self.label())
-            .field("accepting", &!self.handle.shared.tracker.is_stopping())
+            .field("accepting", &self.handle.shared.tracker.is_open())
             .finish()
     }
 }

@@ -210,3 +210,41 @@ fn quiescence_is_never_reported_before_a_task_spawned_earlier_runs() {
     drop(stop);
     driving.join().expect("the driver thread stops");
 }
+
+/// Records when it is dropped.
+struct DropFlag(Arc<AtomicBool>);
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_parked_task_that_kept_no_waker_lives_until_its_driver_stops() {
+    let (scheduler, driver) = FifoScheduler::new();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let flag = DropFlag(Arc::clone(&dropped));
+    let parked = Box::pin(async move {
+        let _flag = flag;
+        std::future::pending::<()>().await;
+    });
+    assert!(scheduler.spawn(parked).is_ok(), "the driver is running");
+    let driving = tokio::spawn(driver.drive());
+
+    assert!(scheduler.until_idle(u64::MAX).await.is_ok(), "the task parks");
+    assert!(!dropped.load(Ordering::SeqCst), "an unfinished task was dropped while its driver ran");
+    driving.abort();
+    assert!(driving.await.is_err_and(|error| error.is_cancelled()));
+    assert!(dropped.load(Ordering::SeqCst), "the stopped driver drops its unfinished tasks");
+}
+
+#[test]
+fn a_stopped_driver_leaves_no_active_tasks() {
+    let (scheduler, driver) = FifoScheduler::new();
+    assert!(scheduler.spawn(Box::pin(async {})).is_ok(), "the driver has not stopped");
+    assert_eq!(scheduler.active_tasks(), 1);
+
+    drop(driver);
+    assert_eq!(scheduler.active_tasks(), 0);
+}

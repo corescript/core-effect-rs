@@ -31,9 +31,10 @@ const DONE: u8 = 4;
 
 struct State {
     ready: VecDeque<Arc<Task>>,
-    /// Every unfinished task, so a stopping driver can drop their futures as Tokio drops its
-    /// tasks' at shutdown; a parked future often holds its own waker.
-    unfinished: HashMap<u64, Weak<Task>>,
+    /// Every unfinished task, owned here so a parked task lives until it finishes even when
+    /// nothing keeps its waker, as Tokio keeps its tasks; a stopping driver drops their futures
+    /// as Tokio does at shutdown.
+    unfinished: HashMap<u64, Arc<Task>>,
     next_task: u64,
     /// Set once the driver is gone: nothing runs the queue any more.
     stopped: bool,
@@ -153,7 +154,8 @@ struct Task {
     id: u64,
     state: AtomicU8,
     future: Mutex<Option<BoxFuture<()>>>,
-    shared: Arc<Shared>,
+    /// Weak, since the scheduler owns its unfinished tasks.
+    shared: Weak<Shared>,
 }
 
 impl Wake for Task {
@@ -176,8 +178,10 @@ impl Wake for Task {
                 Ordering::SeqCst,
             ) {
                 Ok(_) => {
-                    if next == QUEUED {
-                        self.shared.schedule(Arc::clone(self));
+                    if next == QUEUED
+                        && let Some(shared) = self.shared.upgrade()
+                    {
+                        shared.schedule(Arc::clone(self));
                     }
                     return;
                 }
@@ -194,7 +198,8 @@ impl Wake for Task {
 /// polls the front task, one poll per turn, so the order in which fibers run is the order in
 /// which they became ready — the order of JavaScript's job queue — however the Tokio runtime
 /// hosting the driver orders its own tasks. Yielding ([`Scheduler::yield_now`]) puts the fiber
-/// behind every fiber ready at that moment.
+/// behind every fiber ready at that moment. As Tokio does with its tasks, the scheduler keeps
+/// every task until it finishes or the driver stops, even a parked task nothing will wake.
 ///
 /// [`FifoScheduler::new`] returns the scheduler and its driver; fibers run only while the
 /// driver's [`drive`](FifoDriver::drive) future is polled, typically spawned on a
@@ -250,7 +255,8 @@ impl FifoScheduler {
         (Self { shared: Arc::clone(&shared) }, FifoDriver { shared })
     }
 
-    /// How many tasks are queued or running: started or woken and not yet parked or finished.
+    /// How many tasks are queued or running: started or woken and not yet parked or finished;
+    /// none once the driver has stopped.
     #[must_use]
     pub fn active_tasks(&self) -> usize {
         self.shared.active.load(Ordering::SeqCst)
@@ -288,9 +294,9 @@ impl Scheduler for FifoScheduler {
             id,
             state: AtomicU8::new(QUEUED),
             future: Mutex::new(Some(task)),
-            shared: Arc::clone(&self.shared),
+            shared: Arc::downgrade(&self.shared),
         });
-        state.unfinished.insert(id, Arc::downgrade(&task));
+        state.unfinished.insert(id, Arc::clone(&task));
         self.shared.active.fetch_add(1, Ordering::SeqCst);
         state.ready.push_back(task);
         drop(state);
@@ -342,9 +348,11 @@ impl Drop for FifoDriver {
         let (queued, unfinished) = {
             let mut state = lock(&self.shared.state);
             state.stopped = true;
+            // Tasks are counted only under this lock while the driver runs, so none counts again.
+            self.shared.active.store(0, Ordering::SeqCst);
             (mem::take(&mut state.ready), mem::take(&mut state.unfinished))
         };
-        for task in unfinished.into_values().filter_map(|task| task.upgrade()) {
+        for task in unfinished.into_values() {
             task.state.store(DONE, Ordering::SeqCst);
             let future = lock(&task.future).take();
             drop(future);

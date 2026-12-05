@@ -11,7 +11,7 @@ use crate::run_loop::{Mode, RunLoop};
 use crate::scope::Scope;
 use crate::sync::{BoxFuture, CatchUnwind, lock};
 use crate::value::Value;
-use crate::worker;
+use crate::worker::Tracker;
 
 /// Whether a forked fiber starts in an interruptible region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -90,8 +90,9 @@ impl ForkOptions {
 /// Starts a fiber running `effect` with `context`, supervised by `parent` when given.
 ///
 /// A fiber whose task cannot be started finishes at once with the scheduler's defect, so waiting
-/// on it never hangs. A fiber started with a worker's context is tracked by the worker until it
-/// finishes.
+/// on it never hangs. A fiber started with a worker's context runs only when the worker admits
+/// it, which tracks it until it finishes; one the worker refuses finishes at once with the
+/// worker's defect, before reaching its scheduler.
 pub(crate) fn spawn(
     effect: Effect,
     context: Context,
@@ -100,11 +101,17 @@ pub(crate) fn spawn(
     start_immediately: bool,
 ) -> Arc<Fiber> {
     let scheduler = references::scheduler(&context);
+    let worker = Tracker::of(&context);
     let fiber = Fiber::new(context, parent);
+    if let Some(worker) = worker
+        && let Err(refused) = worker.admit(&fiber)
+    {
+        fiber.complete(Exit::die(refused));
+        return fiber;
+    }
     if let Some(parent) = parent {
         parent.add_child(&fiber);
     }
-    worker::track(&fiber.context(), &fiber);
     let mut task = fiber_task(Arc::clone(&fiber), effect, interruptible);
     if start_immediately {
         let mut started = StartedEarly::new(task);
