@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use effect_std::{Cause, Defect, Effect, LogMessage};
+use effect_std::{Cause, Defect, Effect, Effectful, LogMessage};
 
 use crate::support::{Observed, Plain};
 

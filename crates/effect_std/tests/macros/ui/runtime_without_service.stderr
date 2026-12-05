@@ -8,8 +8,8 @@ help: the trait `Has<Logger>` is not implemented for `Single<Store>`
       but trait `Has<Store>` is implemented for it
   --> src/requirements.rs
    |
-   | impl<S: Service> Has<S> for Single<S> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | impl<S: Service + ?Sized> Has<S> for Single<S> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = help: for that trait implementation, expected `Store`, found `Logger`
 note: required by a bound in `load`
   --> tests/macros/ui/runtime_without_service.rs:9:1

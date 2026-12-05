@@ -9,7 +9,7 @@ fn an_effect_test_runs_its_effect_on_the_test_runtime() -> Effect<(), Infallible
     effect! {
         let nap = Effect::<(), Infallible>::sleep(Duration::from_secs(60)).as_value(7);
         let fiber = yield_!(nap.fork_child());
-        yield_!(TestClock::adjust(Duration::from_secs(60)));
+        yield_!(TestClock::advance(Duration::from_secs(60)));
         assert_eq!(yield_!(fiber.join()), 7);
         Ok(())
     }
@@ -40,9 +40,9 @@ fn retries_with_exponential_backoff() -> Effect<(), TransientError> {
             .retry(Schedule::exponential(Duration::from_secs(1), 2.0))
             .fork_child()
         );
-        yield_!(TestClock::adjust(Duration::from_secs(1)));
+        yield_!(TestClock::advance(Duration::from_secs(1)));
         assert_eq!(yield_!(attempts.get()), 2);
-        yield_!(TestClock::adjust(Duration::from_secs(2)));
+        yield_!(TestClock::advance(Duration::from_secs(2)));
         let value = yield_!(fiber.join());
         assert_eq!(value, "ok");
         Ok(())

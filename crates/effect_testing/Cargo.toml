@@ -16,5 +16,9 @@ effect_std.workspace = true
 # `rt` runs each test on its own current-thread runtime; `sync` wakes virtual-time sleepers.
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 
+[dev-dependencies]
+# Tests also run the test runtime's pieces on Tokio's own runtimes, multi-threaded ones included.
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+
 [lints]
 workspace = true

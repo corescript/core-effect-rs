@@ -2,7 +2,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use effect_std::references::MaxOpsBeforeYield;
-use effect_std::{Context, Effect, Has, NoRequirements, Reference, Service, Single};
+use effect_std::{Context, Effect, Effectful, Has, NoRequirements, Reference, Service, Single};
 
 struct Greeter {
     greeting: &'static str,
@@ -36,7 +36,7 @@ async fn providing_a_service_satisfies_a_generic_requirement() {
 
 #[tokio::test]
 async fn providing_a_context_satisfies_its_environment() {
-    let context = Context::make(Greeter { greeting: "Hi" });
+    let context = Context::new(Greeter { greeting: "Hi" });
     assert_eq!(context.get::<Greeter>().greeting, "Hi");
 
     let program: Effect<String> = greet::<Single<Greeter>>("Grace").provide_context(context);
@@ -59,7 +59,7 @@ async fn references_read_their_default_unless_the_context_sets_them() {
     assert_eq!(read.run().await.ok(), Some(3));
 
     let context = Context::empty().with_reference::<RetryBudget>(5);
-    assert_eq!(context.get_reference::<RetryBudget>(), 5);
+    assert_eq!(context.reference::<RetryBudget>(), 5);
     let overridden: Effect<u32, Infallible, NoRequirements> =
         Effect::reference::<RetryBudget>().provide_context(context);
     assert_eq!(overridden.run().await.ok(), Some(5));

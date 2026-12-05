@@ -5,8 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use effect_rt::{
-    AsyncInRunSyncDefect, AsyncStart, Defect, ExecutionStrategy, MemoMap, RawCause, RawContext,
-    RawEffect, RawExit, RawLayer, RawScope,
+    AsyncInRunSyncDefect, AsyncStart, Cause as RawCause, Context as RawContext, Defect,
+    Effect as RawEffect, ExecutionStrategy, Exit as RawExit, Layer as RawLayer, MemoMap,
+    Scope as RawScope,
 };
 use tokio::sync::OnceCell;
 
@@ -17,6 +18,7 @@ use crate::exit::Exit;
 use crate::fiber::Fiber;
 use crate::layer::Layer;
 use crate::references::CURRENT_MEMO_MAP;
+use crate::{Effectful, Unscoped};
 
 type Built = Result<RawContext, RawCause>;
 
@@ -46,13 +48,13 @@ where
 {
     /// A runtime for the services `layer` builds.
     #[must_use]
-    pub fn make(layer: Layer<Out, LayerE>) -> Self {
-        Self::make_with_memo_map(layer, MemoMap::new())
+    pub fn new(layer: Layer<Out, LayerE>) -> Self {
+        Self::with_memo_map(layer, MemoMap::new())
     }
 
     /// A runtime building `layer` through `memo`, sharing layers with whoever else uses it.
     #[must_use]
-    pub fn make_with_memo_map(layer: Layer<Out, LayerE>, memo: MemoMap) -> Self {
+    pub fn with_memo_map(layer: Layer<Out, LayerE>, memo: MemoMap) -> Self {
         let shared = Shared {
             layer: layer.into_raw(),
             memo,
@@ -99,10 +101,10 @@ where
     ///
     /// Returns [`RunError::Layer`] when the layer failed to build, and otherwise what
     /// [`Effect::run`] returns.
-    pub async fn run<A: Send + 'static, E: Send + Sync + 'static>(
+    pub async fn run<Eff: Effectful<Requirements = Out, Scope = Unscoped>>(
         &self,
-        effect: Effect<A, E, Out>,
-    ) -> Result<A, RunError<E, LayerE>> {
+        effect: Eff,
+    ) -> Result<Eff::Success, RunError<Eff::Failure, LayerE>> {
         match self.run_exit(effect).await {
             Ok(exit) => exit.into_result().map_err(RunError::from_cause),
             Err(cause) => Err(RunError::Layer(cause)),
@@ -114,27 +116,26 @@ where
     /// # Errors
     ///
     /// Returns the layer's cause when it failed to build.
-    pub async fn run_exit<A: Send + 'static, E: Send + Sync + 'static>(
+    pub async fn run_exit<Eff: Effectful<Requirements = Out, Scope = Unscoped>>(
         &self,
-        effect: Effect<A, E, Out>,
-    ) -> Result<Exit<A, E>, Cause<LayerE>> {
+        effect: Eff,
+    ) -> Result<Exit<Eff::Success, Eff::Failure>, Cause<LayerE>> {
         let services = self.services().await.map_err(cause_from_shared_raw::<LayerE>)?;
         Ok(exit_from_raw(effect_rt::run(effect.into_raw(), services).await))
     }
 
     /// Starts `effect` on a new fiber with the runtime's services, without waiting. A layer
     /// failure ends the fiber with its cause, typed failures turned into defects.
-    #[must_use]
-    pub fn run_fork<A: Send + 'static, E: Send + Sync + 'static>(
+    pub fn run_fork<Eff: Effectful<Requirements = Out, Scope = Unscoped>>(
         &self,
-        effect: Effect<A, E, Out>,
-    ) -> Fiber<A, E> {
+        effect: Eff,
+    ) -> Fiber<Eff::Success, Eff::Failure> {
         let (runtime, body) = (self.clone(), effect.into_raw());
         let with_services = RawEffect::async_with(move |_| {
             let runtime = runtime.clone();
             AsyncStart::new(async move {
                 match runtime.services().await {
-                    Ok(services) => RawExit::Success(effect_rt::RawValue::owned(services)),
+                    Ok(services) => RawExit::Success(effect_rt::Value::owned(services)),
                     Err(cause) => RawExit::Failure(crate::convert::cause_to_raw(
                         reject_failures::<LayerE, ()>(cause_from_shared_raw(cause)),
                     )),
@@ -155,10 +156,10 @@ where
     ///
     /// As [`ManagedRuntime::run`]; an asynchronous operation, in the effect or in building the
     /// layer, is a defect.
-    pub fn run_sync<A: Send + 'static, E: Send + Sync + 'static>(
+    pub fn run_sync<Eff: Effectful<Requirements = Out, Scope = Unscoped>>(
         &self,
-        effect: Effect<A, E, Out>,
-    ) -> Result<A, RunError<E, LayerE>> {
+        effect: Eff,
+    ) -> Result<Eff::Success, RunError<Eff::Failure, LayerE>> {
         match self.run_sync_exit(effect) {
             Ok(exit) => exit.into_result().map_err(RunError::from_cause),
             Err(cause) => Err(RunError::Layer(cause)),
@@ -170,10 +171,10 @@ where
     /// # Errors
     ///
     /// Returns the layer's cause when it failed to build.
-    pub fn run_sync_exit<A: Send + 'static, E: Send + Sync + 'static>(
+    pub fn run_sync_exit<Eff: Effectful<Requirements = Out, Scope = Unscoped>>(
         &self,
-        effect: Effect<A, E, Out>,
-    ) -> Result<Exit<A, E>, Cause<LayerE>> {
+        effect: Eff,
+    ) -> Result<Exit<Eff::Success, Eff::Failure>, Cause<LayerE>> {
         let services = self.services_sync().map_err(cause_from_shared_raw::<LayerE>)?;
         Ok(exit_from_raw(effect_rt::run_sync(effect.into_raw(), services)))
     }
@@ -192,7 +193,6 @@ where
     }
 
     /// An effect that disposes the runtime, as [`ManagedRuntime::dispose`] does.
-    #[must_use]
     pub fn dispose_effect<E: Send + Sync + 'static, R: 'static>(&self) -> Effect<(), E, R> {
         let (waiting, closing) = (Arc::clone(&self.shared), Arc::clone(&self.shared));
         let settled = Effect::from_future(move || {
@@ -222,8 +222,8 @@ fn built(exit: RawExit) -> Built {
     }
 }
 
-fn is_async_in_run_sync(reason: &effect_rt::RawReason) -> bool {
-    matches!(reason, effect_rt::RawReason::Die(defect) if defect.payload::<AsyncInRunSyncDefect>().is_some())
+fn is_async_in_run_sync(reason: &effect_rt::Reason) -> bool {
+    matches!(reason, effect_rt::Reason::Die(defect) if defect.payload::<AsyncInRunSyncDefect>().is_some())
 }
 
 impl<Out, LayerE> Clone for ManagedRuntime<Out, LayerE> {

@@ -1,10 +1,10 @@
-use effect_std::{Effect, RunError, SynchronizedRef};
+use effect_std::{Effect, Effectful, RunError, SynchronizedRef};
 
 use crate::support::{Gate, Log, Plain, entries, interrupted, joined, now, record, suspended};
 
 #[test]
 fn pure_operations_read_and_write_the_value() {
-    let cell = SynchronizedRef::make_unsafe(1_i32);
+    let cell = SynchronizedRef::new(1_i32);
 
     now(cell.set::<(), _>(2));
     assert_eq!(now(cell.get_and_set::<(), _>(3)), 2);
@@ -15,7 +15,7 @@ fn pure_operations_read_and_write_the_value() {
 
 #[test]
 fn effectful_updates_apply_their_value() {
-    let cell = SynchronizedRef::make_unsafe(10_i64);
+    let cell = SynchronizedRef::new(10_i64);
 
     now(cell.update_effect::<(), _>(|n| Effect::succeed(n + 1)));
     assert_eq!(now(cell.update_and_get_effect::<(), _>(|n| Effect::succeed(n * 2))), 22);
@@ -26,7 +26,7 @@ fn effectful_updates_apply_their_value() {
 
 #[test]
 fn modify_some_effect_replaces_the_value_only_when_given_one() {
-    let cell = SynchronizedRef::make_unsafe(5_u8);
+    let cell = SynchronizedRef::new(5_u8);
 
     let kept = cell.modify_some_effect::<_, (), _>(|_| Effect::succeed(("kept", None::<u8>)));
     assert_eq!(now(kept), "kept");
@@ -38,7 +38,7 @@ fn modify_some_effect_replaces_the_value_only_when_given_one() {
 
 #[test]
 fn a_failing_update_leaves_the_value_unchanged() {
-    let cell = SynchronizedRef::make_unsafe(7_u8);
+    let cell = SynchronizedRef::new(7_u8);
     let failing: Plain<(), &str> = cell.update_effect(|_| Effect::fail("rejected"));
 
     assert!(matches!(failing.run_sync(), Err(RunError::Fail("rejected"))));
@@ -50,7 +50,7 @@ fn a_failing_update_leaves_the_value_unchanged() {
 #[tokio::test]
 async fn effectful_updates_run_one_at_a_time() {
     let log = Log::default();
-    let cell = SynchronizedRef::make_unsafe(0_u32);
+    let cell = SynchronizedRef::new(0_u32);
     let (first_in, release) = (Gate::new(), Gate::new());
     let (first_log, second_log) = (log.clone(), log.clone());
     let (first_entered, first_release) = (first_in.clone(), release.clone());
@@ -79,7 +79,7 @@ async fn effectful_updates_run_one_at_a_time() {
 #[tokio::test]
 async fn an_update_interrupted_while_waiting_never_runs() {
     let log = Log::default();
-    let cell = SynchronizedRef::make_unsafe(1_u32);
+    let cell = SynchronizedRef::new(1_u32);
     let (holding, release) = (Gate::new(), Gate::new());
     let (held, released) = (holding.clone(), release.clone());
     let holder: Plain<()> =

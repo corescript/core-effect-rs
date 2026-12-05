@@ -21,7 +21,7 @@ The typed API is [`effect_std`](../crates/effect_std/src/lib.rs); its rustdoc st
    tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
    ```
 
-2. Import the prelude with `use core_effect::prelude::*;`. It brings `Effect`, `Schedule`, `Layer`, the primitives (`Ref`, `Queue`, `Deferred`, …), and the macros into scope.
+2. Import the prelude with `use core_effect::prelude::*;`. It brings `Effectful`, the shared combinators for `Effect`, `ScopedEffect`, and custom effect types, together with the everyday types and macros into scope.
 
 3. Describe work as ordinary Rust inside `effect! { … }`, or mark a function returning an `Effect` with `#[effect_fn]`. The body ends in `Ok(value)` or `Err(error)`. `yield_!(effect)` runs another effect and gives you its value; if that effect fails, the body stops there with its failure, the way `?` does. Loops, `match`, `?`, and borrows work as they do anywhere else.
 
@@ -72,10 +72,16 @@ async fn main() {
 
 `total(vec![1, 2, 3])` builds the effect without fetching anything; `run` fetches the three prices concurrently and succeeds with `600`. The second run fails with the typed `NotFound(0)`.
 
+Run the checked-in cart application with `mise run cart-demo`. It uses trait services, scoped layers, retry, interruption cleanup, and a dedicated FIFO worker through the public facade. Its companion test uses virtual time.
+
+For isolated execution, construct `Worker::new("cart-worker")?`, await `worker.run(effect)`, then await `worker.shutdown()`. Construction returns an `io::Error` if its thread or runtime cannot start. A worker runs fibers on one named OS thread, in FIFO ready order. Dropping a run future interrupts its fiber cooperatively, preserving uninterruptible cleanup. Shutdown stops admission, interrupts outstanding fibers, waits for their cleanup, and joins the thread without blocking the caller's executor.
+
 ## Limits and edge cases
 
 - An effect can run many times, so the variables an `effect!` body captures, and the parameters an `#[effect_fn]` body uses, are cloned at the start of each run: they must be `Clone + Send + Sync + 'static`. To call a captured closure, write `(f)(x)`; a name used only as `f(x)` is taken to be a function.
 - Inside a body, await only effects, through `yield_!`. Awaiting another future directly is a defect (`RawAwaitInsideEffectGenDefect`); wrap the future with `Effect::from_future` instead.
+- Bare `#[effect_fn]` adds a span named `concat!(module_path!(), "::", stringify!(function))`; pass an explicit string to override it or `no_span` to opt out. An attribute macro cannot discover an enclosing `impl` type, so a method's default span includes the module and method name but not the type name.
+- Mixing scoped and unscoped computations with `Effectful` preserves the scope requirement. Use `Effect::scoped` to close that scope or `provide_scope` to bind it to an existing scope before running.
 - `Effect::succeed(value)` clones its value for each run, so it needs `A: Clone`; `Effect::sync(|| value)` builds a fresh value each run and accepts any `A: Send + 'static`.
 - Joining a `Fiber` moves its value out, so only one caller can join it. `fiber.into_shared()` gives a `SharedFiber` that many callers can join when the value and error are `Clone`.
 - An effect's failure type is one Rust type. Combine the failures of different effects into an enum with `From` impls and `map_error`.

@@ -87,13 +87,24 @@ run = "workbench beads close --output text"
 [tasks.test]
 alias = "t"
 description = "Run unit tests and doctests across all workspace crates"
-run = "cargo test --workspace --locked"
+run = [
+    "cargo test --workspace --locked",
+    "cargo test -p core_effect --features testing --example cart_demo --locked",
+]
 
 [tasks.doc]
 description = "Build the rustdoc docs.rs will publish for every workspace crate; any warning is an error"
 # RUSTDOCFLAGS reaches only rustdoc, so it lives on the task rather than in a shared `[env]`.
 env = { RUSTDOCFLAGS = "-D warnings" }
 run = "cargo doc --workspace --locked --no-deps"
+
+[tasks.cart-demo]
+description = "Run the public-API cart application: services, cleanup, retry, and FIFO worker"
+run = "cargo run -p core_effect --example cart_demo --locked"
+
+[tasks."cart-demo:test"]
+description = "Test the cart application's domain effects with virtual time"
+run = "cargo test -p core_effect --features testing --example cart_demo --locked"
 
 [tasks.bench]
 description = "Measure 1,000,000-step trampoline throughput against a plain Tokio task"

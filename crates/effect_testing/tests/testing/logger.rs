@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 
-use effect_std::{Effect, LogLevel};
+use effect_std::{Effect, Effectful, LogLevel};
 use effect_testing::{TestLogger, run_effect_test};
 
 #[test]
@@ -35,5 +35,33 @@ fn the_test_logger_captures_debug_entries() {
     assert_eq!(
         entries.iter().map(|entry| entry.level()).collect::<Vec<_>>(),
         vec![LogLevel::Debug]
+    );
+}
+
+#[test]
+fn clearing_the_test_logger_forgets_earlier_entries() {
+    let program = Effect::<(), Infallible>::log_info("before")
+        .zip_right(TestLogger::clear())
+        .zip_right(Effect::log_info("after"))
+        .zip_right(TestLogger::entries());
+
+    let entries = run_effect_test(program);
+    assert_eq!(
+        entries.iter().map(|entry| entry.message().to_owned()).collect::<Vec<_>>(),
+        vec![String::from("after")]
+    );
+}
+
+#[tokio::test]
+async fn the_test_logger_layer_captures_entries_at_every_level_outside_the_test_runtime() {
+    let program = Effect::<(), Infallible>::log_trace("trace detail")
+        .zip_right(Effect::log_debug("debug detail"))
+        .zip_right(TestLogger::entries())
+        .provide(TestLogger::layer());
+
+    let entries = program.run_exit().await.into_result().expect("the program succeeds");
+    assert_eq!(
+        entries.iter().map(|entry| entry.level()).collect::<Vec<_>>(),
+        vec![LogLevel::Trace, LogLevel::Debug]
     );
 }

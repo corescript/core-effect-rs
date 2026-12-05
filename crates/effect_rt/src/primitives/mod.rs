@@ -9,9 +9,9 @@ mod queue;
 mod semaphore;
 mod wait;
 
-pub use deferred::RawDeferred;
-pub use latch::RawLatch;
-pub use partitioned::RawPartitionedSemaphore;
-pub use pubsub::{RawPubSub, RawSubscription};
-pub use queue::{QueueStrategy, RawQueue};
-pub use semaphore::RawSemaphore;
+pub use deferred::Deferred;
+pub use latch::Latch;
+pub use partitioned::PartitionedSemaphore;
+pub use pubsub::{PubSub, Subscription};
+pub use queue::{Queue, QueueStrategy};
+pub use semaphore::Semaphore;

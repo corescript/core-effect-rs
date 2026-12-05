@@ -1,7 +1,8 @@
 use std::convert::Infallible;
 
 use effect_std::{
-    CloseableScope, Effect, ExecutionStrategy, Exit, NoRequirements, RunError, Scope, ScopedEffect,
+    CloseableScope, Effect, Effectful, ExecutionStrategy, Exit, NoRequirements, RunError, Scope,
+    ScopedEffect,
 };
 
 use crate::support::{Gate, Log, entries, record};
@@ -102,7 +103,7 @@ async fn a_closeable_scope_runs_finalizers_added_through_its_scope() {
     let finalizer_log = log.clone();
     let program: Plain<()> =
         CloseableScope::make(ExecutionStrategy::Sequential).flat_map(move |closeable| {
-            let scope: Scope = closeable.as_scope();
+            let scope: &Scope = closeable.scope();
             scope
                 .add_finalizer(record(&finalizer_log, "first"))
                 .zip_right(scope.add_finalizer(record(&finalizer_log, "second")))
@@ -111,6 +112,25 @@ async fn a_closeable_scope_runs_finalizers_added_through_its_scope() {
 
     assert!(program.run().await.is_ok());
     assert_eq!(entries(&log), vec!["second", "first"]);
+}
+
+#[tokio::test]
+async fn a_closeable_scope_made_outside_any_effect_lends_and_converts_into_its_scope() {
+    let log = Log::default();
+    let closeable = CloseableScope::new(ExecutionStrategy::Sequential);
+    let borrowed: &Scope = closeable.as_ref();
+    let registered: Plain<()> = borrowed
+        .add_finalizer(record(&log, "first"))
+        .zip_right(closeable.scope().add_finalizer(record(&log, "second")));
+    assert!(registered.run().await.is_ok());
+
+    let shared: Scope = closeable.clone().into();
+    let third: Plain<()> = shared.add_finalizer(record(&log, "third"));
+    assert!(third.run().await.is_ok());
+    assert!(entries(&log).is_empty());
+
+    assert!(closeable.close::<Infallible, NoRequirements>(Exit::succeed(())).run().await.is_ok());
+    assert_eq!(entries(&log), vec!["third", "second", "first"]);
 }
 
 #[tokio::test]

@@ -15,7 +15,7 @@ struct Audit {
     entries: Arc<Mutex<Vec<String>>>,
 }
 
-#[environment]
+#[layer]
 struct AppEnv(Store, Audit);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +43,7 @@ fn store() -> Store {
 async fn an_environment_layer_runs_effect_fns_in_a_managed_runtime() {
     let entries = Arc::new(Mutex::new(Vec::new()));
     let layer: Layer<AppEnv> = AppEnv::layer(Store::layer(store()), Audit::layer(audit(&entries)));
-    let runtime = ManagedRuntime::make(layer);
+    let runtime = ManagedRuntime::new(layer);
 
     assert_eq!(runtime.run(load_cart(String::from("42"))).await.ok(), Some("42"));
     assert!(matches!(

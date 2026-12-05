@@ -1,19 +1,18 @@
 use std::fmt::Debug;
-use std::sync::Arc;
 use std::time::SystemTime;
 
-use effect_std::{Context, Effect, Exit, LogLevel, NoRequirements, references};
+use effect_std::{Context, Effect, Exit, NoRequirements};
 
 use crate::clock::TestClock;
-use crate::executor::{CurrentTestExecutor, TestExecutor};
-use crate::logger::{CurrentTestLogger, TestLogger};
+use crate::executor::TestExecutor;
+use crate::logger::TestLogger;
 use crate::random::TestRandom;
 
 /// Runs `effect` on a new test runtime and returns its value.
 ///
-/// The runtime is a single-threaded Tokio runtime whose fibers run on a [`TestExecutor`], with a
-/// [`TestClock`] reading the Unix epoch, a [`TestRandom`] seeded with `0`, and a [`TestLogger`]
-/// that captures entries at every level.
+/// The runtime is a single-threaded Tokio runtime whose fibers, the one running `effect`
+/// included, take FIFO turns on a [`TestExecutor`], with a [`TestClock`] reading the Unix epoch,
+/// a [`TestRandom`] seeded with `0`, and a [`TestLogger`] that captures entries at every level.
 ///
 /// # Panics
 ///
@@ -39,7 +38,6 @@ where
 /// # Panics
 ///
 /// Panics when the Tokio runtime cannot start.
-#[must_use]
 pub fn run_effect_test_exit<A, E>(effect: Effect<A, E>) -> Exit<A, E>
 where
     A: Send + 'static,
@@ -52,13 +50,8 @@ where
 }
 
 fn test_context() -> Context<NoRequirements> {
-    let (executor, logger) = (TestExecutor::new(), TestLogger::new());
-    let clock = TestClock::new(SystemTime::UNIX_EPOCH).installed_in(&Context::empty());
-    let context = TestRandom::new(0)
-        .installed_in(&clock)
-        .with_reference::<references::Scheduler>(Arc::new(executor.clone()))
-        .with_reference::<CurrentTestExecutor>(Some(executor))
-        .with_reference::<references::Logger>(Arc::new(logger.clone()))
-        .with_reference::<CurrentTestLogger>(Some(logger));
-    context.with_reference::<references::MinimumLogLevel>(LogLevel::All)
+    let context = TestExecutor::new().installed_in(&Context::empty());
+    let context = TestClock::new(SystemTime::UNIX_EPOCH).installed_in(&context);
+    let context = TestRandom::new(0).installed_in(&context);
+    TestLogger::new().installed_in(&context)
 }

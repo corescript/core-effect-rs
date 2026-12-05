@@ -13,21 +13,18 @@ where
     R: 'static,
 {
     /// Recurs forever without delay, outputting the number of recurrences so far: 0, 1, 2, ….
-    #[must_use]
     pub fn forever() -> Self {
         Self::spaced(Duration::ZERO)
     }
 
     /// Recurs `times` times without delay, outputting the number of recurrences so far; the step
     /// after the last recurrence stops with `times`.
-    #[must_use]
     pub fn recurs(times: usize) -> Self {
         Self::forever().up_to(Some(times), None)
     }
 
     /// Recurs forever, waiting `duration` after each step, outputting the number of recurrences
     /// so far.
-    #[must_use]
     pub fn spaced(duration: Duration) -> Self {
         Self::stateful(|| (), move |(), progress| Ok((progress.attempt - 1, duration)))
     }
@@ -35,7 +32,6 @@ where
     /// Recurs forever on a fixed `interval` measured from the first step, so the time each run
     /// takes counts against the wait. A step that comes more than an interval late recurs at
     /// once instead of running the missed recurrences. Outputs the number of recurrences so far.
-    #[must_use]
     pub fn fixed(interval: Duration) -> Self {
         // The end of the last wait, as an offset from the first step.
         Self::stateful(
@@ -62,7 +58,6 @@ where
     /// Recurs forever, waiting until the end of the current `interval`-long window measured from
     /// the first step (a whole interval when a step falls on a boundary). Outputs the number of
     /// recurrences so far.
-    #[must_use]
     pub fn windowed(interval: Duration) -> Self {
         Self::stateful(
             || (),
@@ -86,7 +81,6 @@ where
 {
     /// Recurs forever with delays `base`, `base * factor`, `base * factor²`, …, outputting each
     /// delay. Delays saturate at zero and [`Duration::MAX`].
-    #[must_use]
     pub fn exponential(base: Duration, factor: f64) -> Self {
         Self::stateful(
             || (),
@@ -99,7 +93,6 @@ where
 
     /// Recurs forever with delays following the Fibonacci sequence scaled by `one`: `one`, `one`,
     /// `2 * one`, `3 * one`, `5 * one`, …, outputting each delay.
-    #[must_use]
     pub fn fibonacci(one: Duration) -> Self {
         Self::stateful(
             move || (Duration::ZERO, one),
@@ -113,7 +106,6 @@ where
 
     /// Recurs forever with delays growing linearly: `base`, `2 * base`, `3 * base`, …,
     /// outputting each delay.
-    #[must_use]
     pub fn linear(base: Duration) -> Self {
         Self::stateful(
             || (),
@@ -128,7 +120,6 @@ where
     }
 
     /// Recurs once after `delay`, outputting it; the step after that stops with zero.
-    #[must_use]
     pub fn from_delay(delay: Duration) -> Self {
         Self::stateful(
             || (),
@@ -140,7 +131,6 @@ where
 
     /// Recurs without delay while the time since the first step is at most `duration`,
     /// outputting that elapsed time.
-    #[must_use]
     pub fn during(duration: Duration) -> Self {
         Self::stateful(
             || (),
@@ -171,8 +161,18 @@ where
         Cron::parse(expression).map(Self::from_cron)
     }
 
-    /// Recurs at each instant `cron` matches, like [`Schedule::cron`].
-    #[must_use]
+    /// Recurs at each instant `cron` matches, like [`Schedule::cron`]. A [`Cron`] also converts
+    /// into this schedule with `From`.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use effect_std::{Cron, Schedule};
+    ///
+    /// let hourly: Cron = "0 * * * *".parse()?;
+    /// let schedule: Schedule<Duration> = hourly.into();
+    /// # let _ = schedule;
+    /// # Ok::<(), effect_std::CronParseError>(())
+    /// ```
     pub fn from_cron(cron: Cron) -> Self {
         Self::stateful(
             || (),
@@ -187,6 +187,19 @@ where
     }
 }
 
+/// The schedule recurring at each instant the expression matches, like
+/// [`Schedule::from_cron`].
+impl<In, E, R> From<Cron> for Schedule<Duration, In, E, R>
+where
+    In: 'static,
+    E: Send + Sync + 'static,
+    R: 'static,
+{
+    fn from(cron: Cron) -> Self {
+        Self::from_cron(cron)
+    }
+}
+
 impl<In, E, R> Schedule<(), In, E, R>
 where
     In: 'static,
@@ -194,7 +207,6 @@ where
     R: 'static,
 {
     /// Recurs once without delay; the step after that stops.
-    #[must_use]
     pub fn once() -> Self {
         Schedule::recurs(1).map_outputs(|_| (), |(), _, _, _| Effect::succeed(()))
     }
@@ -207,7 +219,6 @@ where
     R: 'static,
 {
     /// Recurs forever without delay, outputting each input.
-    #[must_use]
     pub fn identity() -> Self {
         Self::from_step(Effect::sync(|| {
             ScheduleStep::new(|_, input: &In| {
@@ -226,7 +237,6 @@ where
 {
     /// Recurs forever without delay, outputting `initial`, then `next(&initial)`, then the next
     /// state after that, and so on.
-    #[must_use]
     pub fn unfold(initial: Out, next: impl Fn(&Out) -> Out + Send + Sync + 'static) -> Self {
         Self::stateful(
             move || initial.clone(),

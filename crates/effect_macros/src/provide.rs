@@ -8,8 +8,8 @@ use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::{Error, Expr, Ident, Member, Path, Token, Type, TypePath, bracketed, token};
 
-use crate::environment::{Part, has_impls, reject_duplicates};
 use crate::krate;
+use crate::layer::{Part, has_impls, reject_duplicates};
 
 /// A layer or service value and the services it provides.
 struct Provided {
@@ -203,16 +203,24 @@ pub(crate) fn provide_service(input: TokenStream) -> syn::Result<TokenStream> {
     let (environment, definition) = partial_environment(&k, &provision)?;
     let remaining = &provision.remaining;
     let (effect, value) = (&provision.effect, &provision.provided.expr);
+    // A trait object is provided shared: `value` is an `Arc` of any implementation.
+    let (parameter, provide) = if matches!(service, Type::TraitObject(_)) {
+        (quote!(::std::sync::Arc<#service>), quote!(provide_service_arc_retyped))
+    } else {
+        (quote!(#service), quote!(provide_service_retyped))
+    };
     Ok(quote! {{
         #definition
         fn __effect_provide<__A, __E, __Rest>(
             effect: #k::Effect<__A, __E, #environment<__Rest>>,
-            service: #service,
+            service: #parameter,
         ) -> #k::Effect<__A, __E, __Rest>
         where
+            __A: ::core::marker::Send + 'static,
+            __E: ::core::marker::Send + ::core::marker::Sync + 'static,
             __Rest: 'static #(+ #k::Has<#remaining>)*,
         {
-            #k::__private::provide_service_retyped(effect, service)
+            #k::__private::#provide(effect, service)
         }
         __effect_provide(#effect, #value)
     }})

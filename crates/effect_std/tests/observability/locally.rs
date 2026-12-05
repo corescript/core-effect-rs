@@ -1,4 +1,4 @@
-use effect_std::{Effect, LogLevel, Reference, references::MinimumLogLevel};
+use effect_std::{Effect, Effectful, LogLevel, Reference, references::MinimumLogLevel};
 
 use crate::support::{Observed, Plain, on_child};
 

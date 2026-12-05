@@ -1,0 +1,5 @@
+error: a named span and `no_span` contradict each other: write `#[effect_fn("span_name")]` or `#[effect_fn(no_span)]`
+ --> tests/macros/ui/effect_fn_span_and_no_span.rs:3:21
+  |
+3 | #[effect_fn("load", no_span)]
+  |                     ^^^^^^^

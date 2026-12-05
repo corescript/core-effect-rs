@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
 
-use effect_rt::{FiberId, RawContext, references as keys};
+use effect_rt::{Context as RawContext, FiberId, references as keys};
 
 use crate::cause::Cause;
 use crate::context::Reference;
@@ -72,7 +72,7 @@ impl<E: fmt::Debug> From<Cause<E>> for LogMessage {
 
 /// A log span: a label and when the effect it wraps started, on the fiber's clock.
 ///
-/// [`Effect::with_log_span`](crate::Effect::with_log_span) records one in
+/// [`Effectful::with_log_span`](crate::Effectful::with_log_span) records one in
 /// [`CurrentLogSpans`](crate::references::CurrentLogSpans); every entry logged inside carries it,
 /// and log lines show how long it has been running.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

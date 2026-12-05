@@ -1,4 +1,4 @@
-use effect_std::{Effect, RunError};
+use effect_std::{Effect, Effectful, RunError};
 
 use crate::support::{Draws, Seeded, with_random};
 

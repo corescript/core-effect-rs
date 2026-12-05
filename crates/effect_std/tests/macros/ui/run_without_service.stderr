@@ -7,8 +7,8 @@ error[E0277]: the trait bound `NoRequirements: Has<Store>` is not satisfied
 help: the trait `Has<S>` is implemented for `Single<S>`
   --> src/requirements.rs
    |
-   | impl<S: Service> Has<S> for Single<S> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | impl<S: Service + ?Sized> Has<S> for Single<S> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required by a bound in `load`
   --> tests/macros/ui/run_without_service.rs:6:1
    |

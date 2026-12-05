@@ -2,7 +2,9 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use effect_std::{Context, Effect, LogEntry, LogLevel, LogMessage, LogSpan, Logger, TraceSpan};
+use effect_std::{
+    Context, Effect, Effectful, LogEntry, LogLevel, LogMessage, LogSpan, Logger, TraceSpan,
+};
 
 fn assert_send_sync<T: Send + Sync>() {}
 

@@ -1,0 +1,14 @@
+error[E0308]: mismatched types
+  --> tests/macros/ui/callback_env_mismatch.rs:9:32
+   |
+ 9 |       let _waiting: Effect<u8> = Effect::async_callback(|_resume| {
+   |  ___________________----------___^
+   | |                   |
+   | |                   expected due to this
+10 | |         let cancel: Effect<(), Infallible, Single<Store>> = Store::use_sync(|_store: &Store| ());
+11 | |         Some(cancel)
+12 | |     });
+   | |______^ expected `Effect<u8>`, found `Effect<_, _, Single<Store>>`
+   |
+   = note: expected struct `Effect<u8, !, NoRequirements>`
+              found struct `Effect<_, _, effect_std::Single<Store>>`

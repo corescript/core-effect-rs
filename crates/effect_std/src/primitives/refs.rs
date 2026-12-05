@@ -13,10 +13,10 @@ use crate::primitives::raw::sync;
 /// and need no service, so they are generic over the failure type and environment.
 ///
 /// ```
-/// use effect_std::{Effect, Ref};
+/// use effect_std::{Effect, Effectful, Ref};
 ///
 /// # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
-/// let counter = Ref::make_unsafe(1_u32);
+/// let counter = Ref::new(1_u32);
 /// let program: Effect<u32> = counter.update(|n| n + 1).zip_right(counter.get());
 /// assert_eq!(program.run().await.ok(), Some(2));
 /// # });
@@ -30,40 +30,35 @@ where
     A: Clone + Send + Sync + 'static,
 {
     /// An effect that creates a `Ref` holding a clone of `value`.
-    #[must_use]
     pub fn make<E, R>(value: A) -> Effect<Self, E, R> {
-        sync(move || Self::make_unsafe(value.clone()))
+        sync(move || Self::new(value.clone()))
     }
 
-    /// A `Ref` holding `value`, created outside any effect.
+    /// A `Ref` holding `value`, created synchronously outside any effect.
     #[must_use]
-    pub fn make_unsafe(value: A) -> Self {
+    pub fn new(value: A) -> Self {
         Self { cell: Arc::new(RwLock::new(value)) }
     }
 
     /// Succeeds with a clone of the current value.
-    #[must_use]
     pub fn get<E, R>(&self) -> Effect<A, E, R> {
         let cell = self.clone();
         sync(move || cell.read().clone())
     }
 
     /// Replaces the value with a clone of `value`.
-    #[must_use]
     pub fn set<E, R>(&self, value: A) -> Effect<(), E, R> {
         let cell = self.clone();
         sync(move || *cell.write() = value.clone())
     }
 
     /// Replaces the value with a clone of `value` and succeeds with the previous one.
-    #[must_use]
     pub fn get_and_set<E, R>(&self, value: A) -> Effect<A, E, R> {
         let cell = self.clone();
         sync(move || mem::replace(&mut *cell.write(), value.clone()))
     }
 
     /// Replaces the value with what `f` computes from it.
-    #[must_use]
     pub fn update<E, R>(&self, f: impl Fn(&A) -> A + Send + Sync + 'static) -> Effect<(), E, R> {
         let cell = self.clone();
         sync(move || {
@@ -73,7 +68,6 @@ where
     }
 
     /// Replaces the value with what `f` computes from it and succeeds with the new value.
-    #[must_use]
     pub fn update_and_get<E, R>(
         &self,
         f: impl Fn(&A) -> A + Send + Sync + 'static,
@@ -87,7 +81,6 @@ where
     }
 
     /// Replaces the value with what `f` computes from it and succeeds with the previous value.
-    #[must_use]
     pub fn get_and_update<E, R>(
         &self,
         f: impl Fn(&A) -> A + Send + Sync + 'static,
@@ -102,7 +95,6 @@ where
 
     /// Replaces the value with the second element `f` computes from it and succeeds with the
     /// first.
-    #[must_use]
     pub fn modify<B: Send + 'static, E, R>(
         &self,
         f: impl Fn(&A) -> (B, A) + Send + Sync + 'static,
@@ -117,7 +109,6 @@ where
     }
 
     /// Replaces the value with what `f` computes from it, when `f` returns `Some`.
-    #[must_use]
     pub fn update_some<E, R>(
         &self,
         f: impl Fn(&A) -> Option<A> + Send + Sync + 'static,
@@ -133,7 +124,6 @@ where
 
     /// Succeeds with the first element `f` computes from the value, replacing the value with the
     /// second when it is `Some`.
-    #[must_use]
     pub fn modify_some<B: Send + 'static, E, R>(
         &self,
         f: impl Fn(&A) -> (B, Option<A>) + Send + Sync + 'static,

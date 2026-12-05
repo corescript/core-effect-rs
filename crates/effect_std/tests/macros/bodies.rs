@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use effect_std::prelude::*;
 
-use crate::support::{Log, Store, entries, record, resource};
+use crate::support::{Labels, Log, Shouting, Store, entries, record, resource};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum OrderError {
@@ -120,6 +120,18 @@ async fn yielding_a_service_type_reads_it_from_the_environment() {
     }
     let program = store_name().provide_service(Store { name: "memory" });
     assert_eq!(program.run().await.ok(), Some("memory"));
+}
+
+#[tokio::test]
+async fn yielding_a_trait_object_reads_the_trait_service_from_the_environment() {
+    fn label<R: Has<dyn Labels>>() -> ScopedEffect<String, Infallible, R> {
+        scoped_effect! {
+            let labels = yield_!(dyn Labels);
+            Ok(labels.label("scoped"))
+        }
+    }
+    let program = Effect::scoped(label()).provide(Shouting.into_layer());
+    assert_eq!(program.run().await.ok().as_deref(), Some("SCOPED"));
 }
 
 #[tokio::test]

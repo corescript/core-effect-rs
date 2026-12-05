@@ -2,7 +2,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use effect_std::{Effect, Exit, RunError};
+use effect_std::{Effect, Effectful, Exit, RunError};
 
 use crate::support::{Gate, Log, entries, record};
 
@@ -84,7 +84,7 @@ async fn interrupting_an_async_callback_runs_its_canceler() {
     registered.opened().await;
 
     let interrupted = fiber.interrupt::<Infallible, effect_std::NoRequirements>().run().await;
-    assert!(interrupted.is_ok_and(|exit| exit.has_interrupts()));
+    assert!(interrupted.is_ok_and(|exit| exit.has_interruption()));
     assert_eq!(entries(&log), vec!["canceled"]);
 }
 
@@ -100,7 +100,7 @@ async fn transformations_compose_in_order() {
     let effect: Effect<(u8, &str), String> = Effect::succeed(2_u8)
         .map(|n| n * 10)
         .flat_map(|n| Effect::succeed(n + 1))
-        .and_then(|n| if n > 0 { Ok(n) } else { Err(String::from("negative")) })
+        .try_map(|n| if n > 0 { Ok(n) } else { Err(String::from("negative")) })
         .tap({
             let log = log.clone();
             move |_| record(&log, "tapped")

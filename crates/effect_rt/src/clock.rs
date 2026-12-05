@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime};
 
-use crate::effect::{AsyncStart, RawEffect};
-use crate::exit::RawExit;
+use crate::effect::{AsyncStart, Effect};
+use crate::exit::Exit;
 use crate::references;
 use crate::sync::BoxFuture;
 
@@ -32,15 +32,14 @@ impl Clock for LiveClock {
     }
 }
 
-impl RawEffect {
+impl Effect {
     /// Suspends the fiber for `duration` on its clock.
-    #[must_use]
     pub fn sleep(duration: Duration) -> Self {
         Self::async_with(move |fiber| {
             let sleeping = references::clock(&fiber.context()).sleep(duration);
             AsyncStart::new(async move {
                 sleeping.await;
-                RawExit::unit()
+                Exit::unit()
             })
         })
     }

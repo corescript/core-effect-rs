@@ -3,17 +3,15 @@
 
 use proc_macro2::{Group, Ident, Span, TokenStream, TokenTree};
 use quote::quote_spanned;
-use syn::{Error, TypePath};
+use syn::{Error, Type};
 
 /// The macros whose bodies lower their own `yield_!`s, against their own yielder.
 pub(crate) const BODY_MACROS: [&str; 3] = ["effect", "scoped", "scoped_effect"];
 
-/// Rewrites the `yield_!`s of one body to yields through `yielder`.
+/// Rewrites the `yield_!`s of one body to yields through `yielder`, whose `run` decides which
+/// effects the body can yield.
 pub(crate) struct Lowering<'a> {
-    pub(crate) krate: &'a TokenStream,
     pub(crate) yielder: &'a Ident,
-    /// Whether the yielder is a `ScopedYielder`, which also yields scoped effects.
-    pub(crate) scoped: bool,
 }
 
 impl Lowering<'_> {
@@ -48,17 +46,13 @@ impl Lowering<'_> {
     fn lower(&self, group: &Group) -> TokenStream {
         let argument = self.rewrite(group.stream());
         let span = Span::mixed_site().located_at(group.span());
-        let (krate, yielder) = (self.krate, self.yielder);
+        let yielder = self.yielder;
         if argument.is_empty() {
             return Error::new(group.span(), "`yield_!` takes an effect or a service type")
                 .into_compile_error();
         }
         if is_service_type(&argument) {
             quote_spanned!(span=> #yielder.service::<#argument>().await)
-        } else if self.scoped {
-            quote_spanned!(span=>
-                #krate::__private::ScopedYieldable::yield_in(#argument, &#yielder).await
-            )
         } else {
             quote_spanned!(span=> #yielder.run(#argument).await)
         }
@@ -77,12 +71,17 @@ pub(crate) fn macro_call(tokens: &[TokenTree], index: usize) -> Option<(String, 
     }
 }
 
-/// Whether a `yield_!` argument names a service: a path ending in an UpperCamelCase name.
+/// Whether a `yield_!` argument names a service: a trait object, `dyn CartStore`, which no
+/// expression starts like, or a path ending in an UpperCamelCase name.
 fn is_service_type(argument: &TokenStream) -> bool {
-    syn::parse2::<TypePath>(argument.clone()).is_ok_and(|path| {
-        path.qself.is_none()
-            && path.path.segments.last().is_some_and(|last| is_upper_camel(&last.ident))
-    })
+    match syn::parse2::<Type>(argument.clone()) {
+        Ok(Type::TraitObject(object)) => object.dyn_token.is_some(),
+        Ok(Type::Path(path)) => {
+            path.qself.is_none()
+                && path.path.segments.last().is_some_and(|last| is_upper_camel(&last.ident))
+        }
+        _ => false,
+    }
 }
 
 /// `Store`, `S`, and `Self`, but not `CONSTANT` or `MAX_RETRIES`.
@@ -132,9 +131,9 @@ mod tests {
 
     use super::*;
 
-    fn lowered(scoped: bool, body: TokenStream) -> String {
-        let (krate, yielder) = (quote!(::effect_std), Ident::new("y", Span::call_site()));
-        Lowering { krate: &krate, yielder: &yielder, scoped }.rewrite(body).to_string()
+    fn lowered(body: TokenStream) -> String {
+        let yielder = Ident::new("y", Span::call_site());
+        Lowering { yielder: &yielder }.rewrite(body).to_string()
     }
 
     #[test]
@@ -142,34 +141,37 @@ mod tests {
         let body = quote!(let a = yield_!(load(1)); let s = yield_!(shop::CartStore););
         let expected =
             quote!(let a = y.run(load(1)).await; let s = y.service::<shop::CartStore>().await;);
-        assert_eq!(lowered(false, body), expected.to_string());
+        assert_eq!(lowered(body), expected.to_string());
     }
 
     #[test]
     fn constants_and_calls_are_effects_not_services() {
         for argument in [quote!(RETRIES), quote!(Logger::info("x")), quote!(Effect::unit())] {
-            let lowered = lowered(false, quote!(yield_!(#argument)));
+            let lowered = lowered(quote!(yield_!(#argument)));
             assert_eq!(lowered, quote!(y.run(#argument).await).to_string());
         }
     }
 
     #[test]
-    fn scoped_bodies_dispatch_on_the_yielded_type() {
-        let lowered = lowered(true, quote!(yield_!(open())));
-        let expected = quote!(::effect_std::__private::ScopedYieldable::yield_in(open(), &y).await);
-        assert_eq!(lowered, expected.to_string());
+    fn trait_objects_name_services() {
+        let body = quote!(let s = yield_!(dyn shop::CartStore); let c = yield_!(dyn Clock););
+        let expected = quote!(
+            let s = y.service::<dyn shop::CartStore>().await;
+            let c = y.service::<dyn Clock>().await;
+        );
+        assert_eq!(lowered(body), expected.to_string());
     }
 
     #[test]
     fn yields_inside_other_macros_and_qualified_paths_are_lowered() {
         let body = quote!(vec![effect_std::yield_!(a), ::core_effect::yield_!(b)]);
-        assert_eq!(lowered(false, body), quote!(vec![y.run(a).await, y.run(b).await]).to_string());
+        assert_eq!(lowered(body), quote!(vec![y.run(a).await, y.run(b).await]).to_string());
     }
 
     #[test]
     fn nested_bodies_keep_their_own_yields() {
         let body = quote!(let inner = effect! { yield_!(a) }; return ::x::yield_!(b););
         let expected = quote!(let inner = effect! { yield_!(a) }; return y.run(b).await;);
-        assert_eq!(lowered(false, body), expected.to_string());
+        assert_eq!(lowered(body), expected.to_string());
     }
 }

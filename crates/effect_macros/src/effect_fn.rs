@@ -17,36 +17,79 @@ use crate::{captures, krate};
 /// The local that stands for `self` inside a method's body.
 const SELF_NAME: &str = "__effect_self";
 
-/// `"span_name", requires(A, B)`, both optional.
-#[derive(Default)]
+mod kw {
+    syn::custom_keyword!(no_span);
+    syn::custom_keyword!(requires);
+}
+
+/// The span the effect runs in.
+enum SpanName {
+    /// Named after the function's path.
+    Derived,
+    /// The name the caller gave.
+    Named(LitStr),
+    /// No span: `no_span`.
+    Omitted,
+}
+
+/// `"span_name"` or `no_span`, then `requires(A, B)`, each optional.
 struct Args {
-    span_name: Option<LitStr>,
+    span: SpanName,
     requires: Vec<Type>,
 }
 
 impl Parse for Args {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let mut args = Self::default();
+        let mut span = SpanName::Derived;
         if input.peek(LitStr) {
-            args.span_name = Some(input.parse()?);
-            if input.is_empty() {
-                return Ok(args);
+            span = SpanName::Named(input.parse()?);
+            separator(input)?;
+        }
+        if let Some(no_span) = input.parse::<Option<kw::no_span>>()? {
+            if matches!(span, SpanName::Named(_)) {
+                return Err(Error::new(
+                    no_span.span,
+                    "a named span and `no_span` contradict each other: write \
+                     `#[effect_fn(\"span_name\")]` or `#[effect_fn(no_span)]`",
+                ));
             }
-            input.parse::<Token![,]>()?;
+            span = SpanName::Omitted;
+            separator(input)?;
         }
-        if input.is_empty() {
-            return Ok(args);
+        let mut requires = Vec::new();
+        if !input.is_empty() {
+            if !input.peek(kw::requires) {
+                return Err(input.error("expected `\"span_name\"`, `no_span`, or `requires(…)`"));
+            }
+            input.parse::<kw::requires>()?;
+            let services;
+            parenthesized!(services in input);
+            requires =
+                Punctuated::<Type, Token![,]>::parse_terminated(&services)?.into_iter().collect();
+            input.parse::<Option<Token![,]>>()?;
         }
-        let keyword: Ident = input.parse()?;
-        if keyword != "requires" {
-            return Err(Error::new(keyword.span(), "expected `\"span_name\"` or `requires(…)`"));
+        Ok(Self { span, requires })
+    }
+}
+
+/// The comma after an argument, unless it is the last.
+fn separator(input: ParseStream<'_>) -> syn::Result<()> {
+    if !input.is_empty() {
+        input.parse::<Token![,]>()?;
+    }
+    Ok(())
+}
+
+impl SpanName {
+    /// The expression naming the span of `function`, if it runs in one.
+    fn expr(&self, function: &Ident) -> Option<TokenStream> {
+        match self {
+            Self::Derived => Some(quote! {
+                ::core::concat!(::core::module_path!(), "::", ::core::stringify!(#function))
+            }),
+            Self::Named(name) => Some(name.to_token_stream()),
+            Self::Omitted => None,
         }
-        let services;
-        parenthesized!(services in input);
-        args.requires =
-            Punctuated::<Type, Token![,]>::parse_terminated(&services)?.into_iter().collect();
-        input.parse::<Option<Token![,]>>()?;
-        Ok(args)
     }
 }
 
@@ -78,7 +121,7 @@ pub(crate) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let uses_self = captures.iter().any(|capture| capture.ident == SELF_NAME);
     let receiver_binding = receiver.filter(|_| uses_self).map(|receiver| receiver.binding());
     let effect = body::generator(&krate, kind, body, &captures);
-    let effect = body::with_span(&krate, kind, effect, args.span_name.as_ref());
+    let effect = body::with_span(&krate, effect, args.span.expr(&function.sig.ident));
     function.block = Box::new(parse_quote!({ #receiver_binding #effect }));
     Ok(function.into_token_stream())
 }
@@ -240,4 +283,40 @@ fn rename_self(tokens: TokenStream) -> TokenStream {
 
 fn starts_path(tokens: &[TokenTree], index: usize) -> bool {
     matches!(tokens.get(index), Some(TokenTree::Punct(colon)) if colon.as_char() == ':')
+}
+
+#[cfg(test)]
+mod tests {
+    use quote::quote;
+
+    use super::*;
+
+    fn parsed(args: TokenStream) -> syn::Result<Args> {
+        syn::parse2(args)
+    }
+
+    #[test]
+    fn without_a_name_the_span_is_derived() {
+        for args in [quote!(), quote!(requires(Store, dyn Clock))] {
+            assert!(parsed(args).is_ok_and(|args| matches!(args.span, SpanName::Derived)));
+        }
+    }
+
+    #[test]
+    fn a_name_or_no_span_replaces_the_derived_span() {
+        let named = parsed(quote!("checkout", requires(Store)));
+        assert!(named.is_ok_and(|args| {
+            matches!(&args.span, SpanName::Named(name) if name.value() == "checkout")
+                && args.requires.len() == 1
+        }));
+        for args in [quote!(no_span), quote!(no_span, requires(Store, Clock),)] {
+            assert!(parsed(args).is_ok_and(|args| matches!(args.span, SpanName::Omitted)));
+        }
+    }
+
+    #[test]
+    fn a_name_and_no_span_are_rejected_together() {
+        let error = parsed(quote!("checkout", no_span)).err().map(|error| error.to_string());
+        assert!(error.is_some_and(|message| message.contains("contradict")));
+    }
 }

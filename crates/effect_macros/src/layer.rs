@@ -1,10 +1,12 @@
-//! `#[environment]`: a named environment proved by one layer per service.
+//! `#[layer]`: a named environment proved by one layer per service.
 
 use std::collections::HashSet;
 
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
-use syn::{Error, Fields, Ident, ItemStruct, Member, Type, Visibility, parse_quote};
+use syn::{
+    Error, Fields, Ident, ItemStruct, Member, Path, Type, TypeParamBound, Visibility, parse_quote,
+};
 
 use crate::krate;
 
@@ -17,17 +19,26 @@ pub(crate) struct Part {
 
 pub(crate) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     if !args.is_empty() {
-        return Err(Error::new_spanned(args, "`#[environment]` takes no arguments"));
+        return Err(Error::new_spanned(args, "`#[layer]` takes no arguments"));
     }
     let mut environment: ItemStruct = syn::parse2(item)?;
     if !environment.generics.params.is_empty() {
         return Err(Error::new_spanned(
             &environment.generics,
-            "an environment lists concrete services, so it cannot be generic",
+            "a layer struct lists concrete services, so it cannot be generic",
         ));
     }
     let k = krate::effect_std();
     let parts = witness_fields(&mut environment.fields, &k)?;
+    environment.attrs.push(parse_quote! {
+        #[derive(
+            ::core::clone::Clone,
+            ::core::marker::Copy,
+            ::core::cmp::PartialEq,
+            ::core::cmp::Eq,
+            ::core::hash::Hash,
+        )]
+    });
     reject_duplicates(parts.iter().map(|part| &part.service))?;
     let (name, vis) = (&environment.ident, &environment.vis);
     let has = has_impls(&k, &TokenStream::new(), &quote!(#name), &parts);
@@ -46,7 +57,7 @@ pub(crate) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
 /// Replaces each service field with a private witness of the service.
 fn witness_fields(fields: &mut Fields, k: &TokenStream) -> syn::Result<Vec<Part>> {
     if fields.is_empty() {
-        return Err(Error::new(Span::call_site(), "an environment lists at least one service"));
+        return Err(Error::new(Span::call_site(), "a layer struct lists at least one service"));
     }
     let mut parts = Vec::with_capacity(fields.len());
     let mut taken = HashSet::new();
@@ -63,16 +74,14 @@ fn witness_fields(fields: &mut Fields, k: &TokenStream) -> syn::Result<Vec<Part>
     Ok(parts)
 }
 
-/// `cart_store` for `shop::CartStore`, numbered when two services share a name.
+/// `cart_store` for `shop::CartStore` or `dyn shop::CartStore`, numbered when two services
+/// share a name.
 fn parameter_name(service: &Type, taken: &mut HashSet<String>) -> Ident {
-    let base = match service {
-        Type::Path(path) => {
-            path.path.segments.last().map(|last| snake_case(&last.ident.to_string()))
-        }
-        _ => None,
-    }
-    .filter(|name| syn::parse_str::<Ident>(name).is_ok())
-    .unwrap_or_else(|| String::from("service"));
+    let base = named_path(service)
+        .and_then(|path| path.segments.last())
+        .map(|last| snake_case(&last.ident.to_string()))
+        .filter(|name| syn::parse_str::<Ident>(name).is_ok())
+        .unwrap_or_else(|| String::from("service"));
     let mut name = base.clone();
     let mut suffix = 2;
     while !taken.insert(name.clone()) {
@@ -80,6 +89,18 @@ fn parameter_name(service: &Type, taken: &mut HashSet<String>) -> Ident {
         suffix += 1;
     }
     format_ident!("{name}")
+}
+
+/// The path naming a service type: the type's own, or the trait's of a trait object.
+fn named_path(service: &Type) -> Option<&Path> {
+    match service {
+        Type::Path(path) => Some(&path.path),
+        Type::TraitObject(object) => object.bounds.iter().find_map(|bound| match bound {
+            TypeParamBound::Trait(bound) => Some(&bound.path),
+            _ => None,
+        }),
+        _ => None,
+    }
 }
 
 fn snake_case(name: &str) -> String {
@@ -134,9 +155,7 @@ fn layer_fn(k: &TokenStream, vis: &Visibility, fields: &Fields, parts: &[Part]) 
         _ => quote!(Self(#(#witnesses),*)),
     };
     quote! {
-        /// A layer providing every service of this environment, merged from one layer per
-        /// service.
-        #[must_use]
+        /// A layer providing every service this struct lists, merged from one layer per service.
         #vis fn layer<E, RIn>(
             #(#parameters: #k::Layer<#k::Single<#services>, E, RIn>),*
         ) -> #k::Layer<Self, E, RIn>
@@ -160,5 +179,26 @@ fn debug_impl(k: &TokenStream, name: &Ident, parts: &[Part]) -> TokenStream {
                     .finish()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(services: &[Type]) -> Vec<String> {
+        let mut taken = HashSet::new();
+        services.iter().map(|service| parameter_name(service, &mut taken).to_string()).collect()
+    }
+
+    #[test]
+    fn parameters_are_named_after_service_types_and_traits() {
+        let services: [Type; 4] = [
+            parse_quote!(shop::CartStore),
+            parse_quote!(dyn shop::PriceList),
+            parse_quote!(dyn Clock + Send),
+            parse_quote!(dyn other::Clock),
+        ];
+        assert_eq!(names(&services), ["cart_store", "price_list", "clock", "clock_2"]);
     }
 }

@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use effect_std::{Cron, CronField, CronParseError, Effect, Schedule};
+use effect_std::{Cron, CronField, CronParseError, Effect, Effectful, Schedule};
 
 use crate::support::{ManualClock, secs, start};
 
@@ -113,6 +113,18 @@ async fn a_cron_schedule_sleeps_until_each_match_on_the_context_clock() {
     let clock = ManualClock::starting_at(start());
     let schedule: Schedule<Duration> =
         Schedule::cron("*/15 * * * *").expect("the expression is valid").up_to(Some(2), None);
+    let repeated = Effect::<(), std::convert::Infallible>::unit().repeat(schedule);
+    let output = repeated.provide_context(clock.context()).run().await;
+
+    assert_eq!(output.ok(), Some(secs(900)));
+    assert_eq!(clock.sleeps(), vec![secs(100), secs(900)]);
+}
+
+#[tokio::test]
+async fn a_cron_converts_into_the_schedule_from_cron_builds() {
+    let clock = ManualClock::starting_at(start());
+    let cron: Cron = "*/15 * * * *".parse().expect("the expression is valid");
+    let schedule: Schedule<Duration> = Schedule::from(cron).up_to(Some(2), None);
     let repeated = Effect::<(), std::convert::Infallible>::unit().repeat(schedule);
     let output = repeated.provide_context(clock.context()).run().await;
 

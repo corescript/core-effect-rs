@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use effect_rt::{FiberId, RawCause, RawDeferred, RawEffect, RawExit};
+use effect_rt::{Cause, Deferred, Effect, Exit, FiberId};
 
 use crate::support::{failure_now, finished, now, suspended, suspends, value};
 
@@ -9,41 +9,39 @@ use crate::support::{failure_now, finished, now, suspended, suspends, value};
 fn each_waiter_runs_the_completion_anew() {
     let runs = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&runs);
-    let deferred = RawDeferred::new();
+    let deferred = Deferred::new();
     let completion =
-        RawEffect::from_fn(move || RawExit::Success(value(counted.fetch_add(1, Ordering::SeqCst))));
+        Effect::from_fn(move || Exit::Success(value(counted.fetch_add(1, Ordering::SeqCst))));
 
-    assert!(!deferred.is_done_unsafe() && deferred.poll_unsafe().is_none());
+    assert!(!deferred.is_done() && deferred.poll().is_none());
     assert!(now::<bool>(deferred.complete_with(completion)));
-    assert!(!deferred.complete_with_unsafe(RawEffect::unit()));
-    assert!(deferred.is_done_unsafe() && deferred.poll_unsafe().is_some());
-    assert_eq!((now::<usize>(deferred.await_()), now::<usize>(deferred.await_())), (0, 1));
+    assert!(!deferred.complete_with_sync(Effect::unit()));
+    assert!(deferred.is_done() && deferred.poll().is_some());
+    assert_eq!((now::<usize>(deferred.wait()), now::<usize>(deferred.wait())), (0, 1));
     assert_eq!(runs.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
 async fn waiters_suspend_until_the_deferred_completes() {
-    let deferred = RawDeferred::default();
-    assert!(suspends(deferred.await_()));
-    let waiter = suspended(deferred.await_()).await;
+    let deferred = Deferred::default();
+    assert!(suspends(deferred.wait()));
+    let waiter = suspended(deferred.wait()).await;
 
     assert!(
-        deferred.complete_with_unsafe(RawEffect::fail_cause(RawCause::interrupt(Some(
-            FiberId::new(8)
-        ))))
+        deferred.complete_with_sync(Effect::fail_cause(Cause::interrupt(Some(FiberId::new(8)))))
     );
     let exit = finished(&waiter).await;
-    assert!(exit.cause().is_some_and(RawCause::has_interrupts_only));
+    assert!(exit.cause().is_some_and(Cause::is_interrupted_only));
 }
 
 #[tokio::test]
 async fn an_interrupted_waiter_leaves_the_deferred_incomplete() {
-    let deferred = RawDeferred::new();
-    let waiter = suspended(deferred.await_()).await;
+    let deferred = Deferred::new();
+    let waiter = suspended(deferred.wait()).await;
 
     waiter.interrupt_fork(None);
     assert!(finished(&waiter).await.is_failure());
-    assert!(!deferred.is_done_unsafe());
-    assert!(deferred.complete_with_unsafe(RawEffect::die(effect_rt::Defect::new("late"))));
-    assert!(failure_now(deferred.await_()).has_dies());
+    assert!(!deferred.is_done());
+    assert!(deferred.complete_with_sync(Effect::die(effect_rt::Defect::new("late"))));
+    assert!(failure_now(deferred.wait()).has_defect());
 }

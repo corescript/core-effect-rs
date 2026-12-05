@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
-use effect_rt::{RawCause, RawContext, RawLayer};
+use effect_rt::{Cause as RawCause, Context as RawContext, Layer as RawLayer};
 
 use super::Layer;
+use crate::Effectful;
 use crate::cause::Cause;
 use crate::context::Context;
 use crate::convert::{cause_from_shared_raw, fail_once, succeed_once, typed};
@@ -31,7 +32,6 @@ where
     /// Builds the layer again after each typed failure while `schedule` recurs, waiting its
     /// delays on the context's clock; each attempt builds the layer anew rather than replaying
     /// the failure it shares. Fails with the last error once the schedule ends.
-    #[must_use]
     pub fn retry<X: Send + 'static>(self, schedule: Schedule<X, E, E, In>) -> Self {
         let attempt = self.raw.fresh();
         Self::from_raw_unchecked(RawLayer::new(move |memo, scope| {
@@ -44,7 +44,6 @@ where
     }
 
     /// Transforms the layer's typed failures with `f`.
-    #[must_use]
     pub fn map_error<E2: Send + Sync + 'static>(
         self,
         f: impl Fn(E) -> E2 + Send + Sync + 'static,
@@ -59,7 +58,6 @@ where
     }
 
     /// Recovers from any failure with the layer `f` builds from the cause.
-    #[must_use]
     pub fn catch_cause<E2>(
         self,
         f: impl Fn(Cause<E>) -> Layer<Out, E2, In> + Send + Sync + 'static,
@@ -69,14 +67,13 @@ where
 
     /// Recovers from a typed failure with the layer `f` builds from the first error; causes
     /// with a defect are not recovered.
-    #[must_use]
     pub fn catch<E2: Send + Sync + 'static>(
         self,
         f: impl Fn(E) -> Layer<Out, E2, In> + Send + Sync + 'static,
     ) -> Layer<Out, E2, In> {
         self.recover(move |cause| {
-            if cause.has_fails()
-                && !cause.has_dies()
+            if cause.has_failure()
+                && !cause.has_defect()
                 && let Ok(error) = cause.clone().into_error()
             {
                 return f(error);
@@ -87,18 +84,25 @@ where
         })
     }
 
-    /// Builds `that` instead after a typed failure.
-    #[must_use]
-    pub fn or_else<E2: Send + Sync + 'static>(
-        self,
-        that: Layer<Out, E2, In>,
-    ) -> Layer<Out, E2, In> {
+    /// Builds `that` instead after a typed failure; causes with a defect are not recovered.
+    ///
+    /// `that` is built eagerly, before it is known whether the layer fails; use
+    /// [`Layer::or_else`] to construct the fallback only after a failure.
+    pub fn or<E2: Send + Sync + 'static>(self, that: Layer<Out, E2, In>) -> Layer<Out, E2, In> {
         let that = that.raw;
         self.catch(move |_| Layer::from_raw_unchecked(that.clone()))
     }
 
+    /// Builds the layer `fallback` returns instead after a typed failure; causes with a defect
+    /// are not recovered. `fallback` runs only when the layer fails, each time it fails.
+    pub fn or_else<E2: Send + Sync + 'static>(
+        self,
+        fallback: impl Fn() -> Layer<Out, E2, In> + Send + Sync + 'static,
+    ) -> Layer<Out, E2, In> {
+        self.catch(move |_| fallback())
+    }
+
     /// Turns typed failures into defects, so the layer cannot fail.
-    #[must_use]
     pub fn or_die<E2: Send + Sync + 'static>(self) -> Layer<Out, E2, In> {
         self.recover(|cause| {
             Layer::from_raw_unchecked(RawLayer::new(move |_, _| {
@@ -108,7 +112,6 @@ where
     }
 
     /// Runs the effect `f` builds from the built services, then provides them.
-    #[must_use]
     pub fn tap<X>(
         self,
         f: impl Fn(&Context<Out>) -> Effect<X, E, In> + Send + Sync + 'static,
@@ -125,7 +128,6 @@ where
     }
 
     /// Runs the effect `f` builds from the cause when the layer fails, then fails as before.
-    #[must_use]
     pub fn tap_cause<X>(
         self,
         f: impl Fn(&Cause<E>) -> Effect<X, E, In> + Send + Sync + 'static,
@@ -142,14 +144,13 @@ where
 
     /// Runs the effect `f` builds from the first typed error when the layer fails, then fails as
     /// before.
-    #[must_use]
     pub fn tap_error<X: Send + 'static>(
         self,
         f: impl Fn(&E) -> Effect<X, E, In> + Send + Sync + 'static,
     ) -> Self {
         let f = Arc::new(f);
-        self.tap_cause(move |cause| match cause.find_error_option() {
-            Some(error) => f(error).as_void(),
+        self.tap_cause(move |cause| match cause.first_error() {
+            Some(error) => f(error).discard(),
             None => Effect::unit(),
         })
     }

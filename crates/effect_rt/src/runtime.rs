@@ -1,13 +1,13 @@
 use std::fmt;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
-use std::task::{Context, Poll, Waker};
+use std::task::{Context as TaskContext, Poll, Waker};
 
-use crate::context::RawContext;
+use crate::context::Context;
 use crate::defect::{AsyncInRunSyncDefect, Defect};
-use crate::effect::RawEffect;
-use crate::exit::RawExit;
-use crate::fiber::{CURRENT_FIBER, RawFiber};
+use crate::effect::Effect;
+use crate::exit::Exit;
+use crate::fiber::{CURRENT_FIBER, Fiber};
 use crate::fork::spawn;
 use crate::run_loop::{Mode, RunLoop};
 use crate::sync::{BoxFuture, catch};
@@ -18,7 +18,7 @@ use crate::sync::{BoxFuture, catch};
 /// When it cannot be started, for example outside a Tokio runtime, the returned fiber has already
 /// finished with the scheduler's defect.
 #[must_use]
-pub fn run_fork(effect: RawEffect, context: RawContext) -> Arc<RawFiber> {
+pub fn run_fork(effect: Effect, context: Context) -> Arc<Fiber> {
     spawn(effect, context, None, true, false)
 }
 
@@ -26,8 +26,8 @@ pub fn run_fork(effect: RawEffect, context: RawContext) -> Arc<RawFiber> {
 ///
 /// The fiber starts when the returned future is first polled. Dropping the future before the
 /// fiber finishes interrupts the fiber, which still runs its finalizers on its own task.
-pub fn run(effect: RawEffect, context: RawContext) -> RunFuture {
-    RunFuture { start: Some((effect, context)), fiber: None, waiting: None }
+pub fn run(effect: Effect, context: Context) -> RunFuture {
+    RunFuture { start: Some((effect, context)), awaiting: None }
 }
 
 /// Runs `effect` with `context` on the calling thread, without a Tokio runtime.
@@ -35,15 +35,15 @@ pub fn run(effect: RawEffect, context: RawContext) -> RunFuture {
 /// Any asynchronous operation (a future, a sleep, a yield to other fibers' completion) ends the
 /// run with an [`AsyncInRunSyncDefect`] defect.
 #[must_use]
-pub fn run_sync(effect: RawEffect, context: RawContext) -> RawExit {
-    let fiber = RawFiber::new(context, None);
+pub fn run_sync(effect: Effect, context: Context) -> Exit {
+    let fiber = Fiber::new(context, None);
     let run_loop = RunLoop::new(Arc::clone(&fiber), true, Mode::Sync);
     let mut running = pin!(CURRENT_FIBER.scope(Arc::clone(&fiber), run_loop.run(effect)));
-    let mut cx = Context::from_waker(Waker::noop());
+    let mut cx = TaskContext::from_waker(Waker::noop());
     let exit = match catch(|| running.as_mut().poll(&mut cx)) {
         Ok(Poll::Ready(exit)) => exit,
-        Ok(Poll::Pending) => RawExit::die(Defect::with_payload(AsyncInRunSyncDefect)),
-        Err(defect) => RawExit::die(defect),
+        Ok(Poll::Pending) => Exit::die(Defect::with_payload(AsyncInRunSyncDefect)),
+        Err(defect) => Exit::die(defect),
     };
     fiber.complete(exit.erased());
     exit
@@ -52,31 +52,60 @@ pub fn run_sync(effect: RawEffect, context: RawContext) -> RawExit {
 /// The future [`run`] returns: the exit of an effect running on its own root fiber.
 #[must_use = "the effect does not start until the future is polled"]
 pub struct RunFuture {
-    start: Option<(RawEffect, RawContext)>,
-    fiber: Option<Arc<RawFiber>>,
-    waiting: Option<BoxFuture<()>>,
+    start: Option<(Effect, Context)>,
+    awaiting: Option<Awaiting>,
 }
 
 impl RunFuture {
     /// The fiber running the effect, once the future has been polled.
     #[must_use]
-    pub fn fiber(&self) -> Option<&Arc<RawFiber>> {
-        self.fiber.as_ref()
+    pub fn fiber(&self) -> Option<&Arc<Fiber>> {
+        self.awaiting.as_ref().map(|awaiting| &awaiting.fiber)
     }
 }
 
 impl Future for RunFuture {
-    type Output = RawExit;
+    type Output = Exit;
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<RawExit> {
+    fn poll(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Exit> {
         if let Some((effect, context)) = self.start.take() {
-            let fiber = run_fork(effect, context);
-            let waiting = Arc::clone(&fiber);
-            self.waiting = Some(Box::pin(async move { waiting.wait().await }));
-            self.fiber = Some(fiber);
+            self.awaiting = Some(Awaiting::new(run_fork(effect, context)));
         }
+        match self.awaiting.as_mut() {
+            Some(awaiting) => awaiting.poll_exit(cx),
+            None => {
+                Poll::Ready(Exit::die(Defect::new("a run future was polled after it completed")))
+            }
+        }
+    }
+}
+
+impl fmt::Debug for RunFuture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RunFuture").field("fiber", &self.fiber()).finish_non_exhaustive()
+    }
+}
+
+/// Waits for a root fiber's exit; dropped before the fiber finishes, it interrupts the fiber,
+/// which still runs its finalizers wherever it runs.
+pub(crate) struct Awaiting {
+    fiber: Arc<Fiber>,
+    waiting: Option<BoxFuture<()>>,
+}
+
+impl Awaiting {
+    pub(crate) fn new(fiber: Arc<Fiber>) -> Self {
+        let waited = Arc::clone(&fiber);
+        Self { fiber, waiting: Some(Box::pin(async move { waited.wait().await })) }
+    }
+
+    pub(crate) fn fiber(&self) -> &Arc<Fiber> {
+        &self.fiber
+    }
+
+    pub(crate) fn poll_exit(&mut self, cx: &mut TaskContext<'_>) -> Poll<Exit> {
         let Some(waiting) = self.waiting.as_mut() else {
-            return Poll::Ready(RawExit::die(Defect::new(
+            return Poll::Ready(Exit::die(Defect::new(
                 "a run future was polled after it completed",
             )));
         };
@@ -84,25 +113,18 @@ impl Future for RunFuture {
             return Poll::Pending;
         }
         self.waiting = None;
-        let exit = self.fiber.as_ref().and_then(|fiber| fiber.take_exit());
-        Poll::Ready(exit.unwrap_or_else(|| {
-            RawExit::die(Defect::new("the root fiber's exit was already taken"))
-        }))
+        Poll::Ready(
+            self.fiber.take_exit().unwrap_or_else(|| {
+                Exit::die(Defect::new("the root fiber's exit was already taken"))
+            }),
+        )
     }
 }
 
-impl Drop for RunFuture {
+impl Drop for Awaiting {
     fn drop(&mut self) {
-        if let Some(fiber) = &self.fiber
-            && !fiber.is_done()
-        {
-            fiber.interrupt_fork(None);
+        if !self.fiber.is_done() {
+            self.fiber.interrupt_fork(None);
         }
-    }
-}
-
-impl fmt::Debug for RunFuture {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RunFuture").field("fiber", &self.fiber).finish_non_exhaustive()
     }
 }

@@ -2,7 +2,9 @@
 
 mod concurrency;
 mod fibers;
+mod fifo;
 mod interruption;
 mod run_loop;
 mod scope;
 mod support;
+mod worker;

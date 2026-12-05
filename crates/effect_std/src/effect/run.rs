@@ -2,7 +2,7 @@ use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
 
-use effect_rt::RawContext;
+use effect_rt::Context as RawContext;
 
 use crate::cause::Cause;
 use crate::context::Context;
@@ -32,7 +32,7 @@ impl<E, LayerE> RunError<E, LayerE> {
     /// Classifies a failure cause: any defect makes it a [`RunError::Defect`], otherwise the
     /// first typed failure a [`RunError::Fail`], otherwise interruption.
     pub(crate) fn from_cause(cause: Cause<E>) -> Self {
-        if cause.has_dies() || cause.is_empty() {
+        if cause.has_defect() || cause.is_empty() {
             return Self::Defect(cause);
         }
         match cause.into_error() {
@@ -53,7 +53,16 @@ impl<E: fmt::Debug, LayerE: fmt::Debug> fmt::Display for RunError<E, LayerE> {
     }
 }
 
-impl<E: fmt::Debug, LayerE: fmt::Debug> Error for RunError<E, LayerE> {}
+impl<E: Error + 'static, LayerE: Error + 'static> Error for RunError<E, LayerE> {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Fail(error) => Some(error),
+            Self::Defect(cause) => Some(cause),
+            Self::Layer(cause) => Some(cause),
+            Self::Interrupted => None,
+        }
+    }
+}
 
 impl<A, E> Effect<A, E, NoRequirements>
 where
@@ -81,7 +90,6 @@ where
     /// Starts the effect on a new fiber without waiting for it.
     ///
     /// The fiber runs on the Tokio runtime of the caller; outside one, it has already died.
-    #[must_use]
     pub fn run_fork(self) -> Fiber<A, E> {
         self.run_fork_with(Context::empty())
     }
@@ -96,7 +104,6 @@ where
     }
 
     /// Runs the effect on the calling thread without a Tokio runtime, returning its [`Exit`].
-    #[must_use]
     pub fn run_sync_exit(self) -> Exit<A, E> {
         exit_from_raw(effect_rt::run_sync(self.raw, RawContext::empty()))
     }
@@ -127,7 +134,6 @@ where
 
     /// Starts the effect on a new fiber whose context starts as `context`, without waiting for
     /// it.
-    #[must_use]
     pub fn run_fork_with(self, context: Context<R>) -> Fiber<A, E> {
         Fiber::from_raw(effect_rt::run_fork(self.raw, context.into_raw()))
     }

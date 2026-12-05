@@ -11,13 +11,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use effect_rt::{
-    AsyncStart, Defect, RawCause, RawEffect, RawExit, RawFailure, RawReason, RawValue,
+    AsyncStart, Cause as RawCause, Defect, Effect as RawEffect, Exit as RawExit,
+    Failure as RawFailure, Reason as RawReason, Value as RawValue,
 };
 use tokio::sync::oneshot;
 
+pub(crate) use combinators::both;
 pub use concurrency::TimeoutError;
 pub(crate) use errors::reject_failures;
 pub use lifecycle::Restore;
+pub(crate) use lifecycle::borrow_exit;
 pub use run::RunError;
 
 use crate::cause::Cause;
@@ -36,16 +39,17 @@ use crate::requirements::{Has, NoRequirements, Service};
 ///   automatically; only effects whose `R` is `NoRequirements` can run.
 ///
 /// An effect does nothing until it runs, and it can run any number of times. All three
-/// parameters are compile-time only: an `Effect` is an [`effect_rt::RawEffect`] plus a marker.
+/// parameters are compile-time only: an `Effect` is an [`effect_rt::Effect`] plus a marker.
 ///
 /// ```
-/// use effect_std::Effect;
+/// use effect_std::{Effect, Effectful};
 ///
 /// # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
 /// let total: Effect<u32, String> = Effect::succeed(20).flat_map(|n| Effect::succeed(n * 2 + 2));
 /// assert_eq!(total.run().await.ok(), Some(42));
 /// # });
 /// ```
+#[must_use = "effects do nothing until run"]
 pub struct Effect<A, E = Infallible, R = NoRequirements> {
     raw: RawEffect,
     _marker: Variance<A, E, R>,
@@ -61,13 +65,12 @@ impl<A, E, R> Effect<A, E, R> {
     }
 
     /// The erased effect, for interop with `effect_rt`.
-    #[must_use]
     pub fn into_raw(self) -> RawEffect {
         self.raw
     }
 
     /// Borrows the erased effect.
-    #[must_use]
+    #[must_use = "the returned runtime computation is borrowed for interop"]
     pub fn as_raw(&self) -> &RawEffect {
         &self.raw
     }
@@ -87,7 +90,6 @@ where
     ///
     /// The assertion is checked when the effect runs: a value or failure of another type becomes
     /// a [`TypeMismatchDefect`](effect_rt::TypeMismatchDefect) defect.
-    #[must_use]
     pub fn from_raw(raw: RawEffect) -> Self {
         Self::from_raw_unchecked(raw.fold_cause(
             |cause| RawEffect::once(RawExit::Failure(check_failures::<E>(cause))),
@@ -96,7 +98,6 @@ where
     }
 
     /// Succeeds with `value`, cloned for each run.
-    #[must_use]
     pub fn succeed(value: A) -> Self
     where
         A: Clone + Sync,
@@ -106,13 +107,11 @@ where
 
     /// Succeeds with `value` the first time it runs; later runs die, because the value has moved
     /// out. For values that are not `Clone`, such as files and sockets.
-    #[must_use]
     pub fn succeed_once(value: A) -> Self {
         Self::from_raw_unchecked(succeed_once(value))
     }
 
     /// Fails with `error`, cloned for each run.
-    #[must_use]
     pub fn fail(error: E) -> Self
     where
         E: Clone,
@@ -121,13 +120,11 @@ where
     }
 
     /// Fails with the error `f` computes each time the effect runs.
-    #[must_use]
     pub fn fail_sync(f: impl Fn() -> E + Send + Sync + 'static) -> Self {
         Self::from_raw_unchecked(RawEffect::from_fn(move || RawExit::fail(RawFailure::new(f()))))
     }
 
     /// Fails with `cause`, cloned for each run.
-    #[must_use]
     pub fn fail_cause(cause: Cause<E>) -> Self
     where
         E: Clone,
@@ -136,20 +133,17 @@ where
     }
 
     /// Dies with `defect`: an unexpected failure outside the typed channel.
-    #[must_use]
     pub fn die(defect: Defect) -> Self {
         Self::from_raw_unchecked(RawEffect::die(defect))
     }
 
     /// Succeeds with the value `f` computes each time the effect runs; a panic in `f` becomes a
     /// defect.
-    #[must_use]
     pub fn sync(f: impl Fn() -> A + Send + Sync + 'static) -> Self {
         Self::from_raw_unchecked(RawEffect::from_fn(move || RawExit::Success(RawValue::owned(f()))))
     }
 
     /// Succeeds or fails with the result `f` computes each time the effect runs.
-    #[must_use]
     pub fn try_sync(f: impl Fn() -> Result<A, E> + Send + Sync + 'static) -> Self {
         Self::from_raw_unchecked(RawEffect::from_fn(move || match f() {
             Ok(value) => RawExit::Success(RawValue::owned(value)),
@@ -158,13 +152,11 @@ where
     }
 
     /// The effect `f` builds, anew each time the effect runs.
-    #[must_use]
     pub fn suspend(f: impl Fn() -> Self + Send + Sync + 'static) -> Self {
         Self::from_raw_unchecked(RawEffect::suspend(move || f().raw))
     }
 
     /// Succeeds or fails with `result`, cloned for each run.
-    #[must_use]
     pub fn from_result(result: Result<A, E>) -> Self
     where
         A: Clone + Sync,
@@ -175,7 +167,6 @@ where
 
     /// Succeeds with the value of `option`, or fails with the error `or_else` computes when it
     /// is `None`.
-    #[must_use]
     pub fn from_option(option: Option<A>, or_else: impl Fn() -> E + Send + Sync + 'static) -> Self
     where
         A: Clone + Sync,
@@ -184,7 +175,6 @@ where
     }
 
     /// Ends with `exit`, cloned for each run.
-    #[must_use]
     pub fn from_exit(exit: Exit<A, E>) -> Self
     where
         A: Clone + Sync,
@@ -197,7 +187,6 @@ where
 
     /// Awaits the future `f` creates, anew each time the effect runs. Interruption drops the
     /// future.
-    #[must_use]
     pub fn from_future<F, Fut>(f: F) -> Self
     where
         F: Fn() -> Fut + Send + Sync + 'static,
@@ -210,7 +199,6 @@ where
     }
 
     /// Awaits the fallible future `f` creates, anew each time the effect runs.
-    #[must_use]
     pub fn from_try_future<F, Fut>(f: F) -> Self
     where
         F: Fn() -> Fut + Send + Sync + 'static,
@@ -229,9 +217,9 @@ where
 
     /// Bridges a callback API: `register` receives a [`Resume`] to complete the effect with, and
     /// may return a canceler that runs, uninterruptibly, if the fiber is interrupted first.
-    #[must_use]
-    pub fn async_callback<C>(
-        register: impl Fn(Resume<A, E>) -> Option<Effect<(), Infallible, C>> + Send + Sync + 'static,
+    /// The canceler has the same environment `R` as the registered effect.
+    pub fn async_callback(
+        register: impl Fn(Resume<A, E>) -> Option<Effect<(), Infallible, R>> + Send + Sync + 'static,
     ) -> Self {
         Self::from_raw_unchecked(RawEffect::async_with(move |_| {
             let (sender, receiver) = oneshot::channel();
@@ -252,19 +240,16 @@ where
     }
 
     /// Never completes; only interruption ends it.
-    #[must_use]
     pub fn never() -> Self {
         Self::from_raw_unchecked(RawEffect::never())
     }
 
     /// Interrupts the running fiber.
-    #[must_use]
     pub fn interrupt() -> Self {
         Self::from_raw_unchecked(RawEffect::interrupt())
     }
 
     /// Runs the effect `f` builds from the fiber's context.
-    #[must_use]
     pub fn context_with(f: impl Fn(&Context<R>) -> Self + Send + Sync + 'static) -> Self
     where
         R: 'static,
@@ -281,19 +266,16 @@ where
     R: 'static,
 {
     /// Succeeds with `()`.
-    #[must_use]
     pub fn unit() -> Self {
         Self::from_raw_unchecked(RawEffect::unit())
     }
 
     /// Suspends the fiber for `duration` on the context's clock.
-    #[must_use]
     pub fn sleep(duration: Duration) -> Self {
         Self::from_raw_unchecked(RawEffect::sleep(duration))
     }
 
     /// Lets other fibers and tasks run before continuing.
-    #[must_use]
     pub fn yield_now() -> Self {
         Self::from_raw_unchecked(RawEffect::yield_now())
     }
@@ -302,7 +284,7 @@ where
     ///
     /// ```
     /// use std::sync::Arc;
-    /// use effect_std::{Effect, Has, Service};
+    /// use effect_std::{Effect, Effectful, Has, Service};
     ///
     /// struct Greeter(&'static str);
     /// impl Service for Greeter {
@@ -318,16 +300,15 @@ where
     /// assert_eq!(provided.run().await.ok(), Some("hello"));
     /// # });
     /// ```
-    #[must_use]
-    pub fn service<S: Service>() -> Effect<Arc<S>, E, R>
+    pub fn service<S: Service + ?Sized>() -> Effect<Arc<S>, E, R>
     where
         R: Has<S>,
     {
         Effect::from_raw_unchecked(RawEffect::with_fiber(|fiber| {
-            match fiber.context().get(S::ID).cloned().map(|service| service.downcast::<S>()) {
-                Some(Ok(service)) => succeed_once(service),
-                Some(Err(_)) => {
-                    RawEffect::die(mismatch::<S>("another service under the same identifier"))
+            match fiber.context().get(S::ID).map(crate::context::stored_service::<S>) {
+                Some(Some(service)) => succeed_once(Arc::clone(service)),
+                Some(None) => {
+                    RawEffect::die(mismatch::<Arc<S>>("another service under the same identifier"))
                 }
                 None => RawEffect::die(Defect::new(format!(
                     "the context lacks the service `{}` its environment requires",
@@ -338,7 +319,6 @@ where
     }
 
     /// Succeeds with the value of the reference `Ref` in the fiber's context, or its default.
-    #[must_use]
     pub fn reference<Ref: Reference>() -> Effect<Ref::Value, E, R> {
         Effect::from_raw_unchecked(RawEffect::with_fiber(|fiber| {
             succeed_once(reference_value::<Ref>(&fiber.context()))
@@ -408,5 +388,27 @@ impl<A, E, R> Clone for Effect<A, E, R> {
 impl<A, E, R> fmt::Debug for Effect<A, E, R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("Effect").field(&self.raw).finish()
+    }
+}
+
+impl<A, E, R> From<Result<A, E>> for Effect<A, E, R>
+where
+    A: Clone + Send + Sync + 'static,
+    E: Clone + Send + Sync + 'static,
+    R: 'static,
+{
+    fn from(result: Result<A, E>) -> Self {
+        Self::from_result(result)
+    }
+}
+
+impl<A, E, R> From<Exit<A, E>> for Effect<A, E, R>
+where
+    A: Clone + Send + Sync + 'static,
+    E: Clone + Send + Sync + 'static,
+    R: 'static,
+{
+    fn from(exit: Exit<A, E>) -> Self {
+        Self::from_exit(exit)
     }
 }

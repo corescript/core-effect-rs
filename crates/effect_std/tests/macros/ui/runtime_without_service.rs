@@ -14,6 +14,6 @@ fn load() -> Effect<u8, std::convert::Infallible, R> {
 }
 
 fn main() {
-    let runtime = ManagedRuntime::make(Store::layer(Store));
+    let runtime = ManagedRuntime::new(Store::layer(Store));
     let _ = runtime.run_sync(load());
 }

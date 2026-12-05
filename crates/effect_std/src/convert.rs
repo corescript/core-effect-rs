@@ -4,7 +4,10 @@
 //! raw effect was asserted to have the wrong type. Each one becomes a
 //! [`TypeMismatchDefect`](effect_rt::TypeMismatchDefect) defect, never a panic.
 
-use effect_rt::{Defect, RawCause, RawEffect, RawExit, RawFailure, RawReason, RawValue};
+use effect_rt::{
+    Cause as RawCause, Defect, Effect as RawEffect, Exit as RawExit, Failure as RawFailure,
+    Reason as RawReason, Value as RawValue,
+};
 
 use crate::cause::{Cause, Reason};
 use crate::exit::Exit;

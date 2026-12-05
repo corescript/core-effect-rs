@@ -10,6 +10,7 @@ dependencies = [
  "effect_rt",
  "effect_std",
  "effect_testing",
+ "tokio",
 ]
 
 [[package]]

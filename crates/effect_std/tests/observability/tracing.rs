@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 use std::time::Duration;
 
-use effect_std::{Effect, Exit, FiberId, RunError};
+use effect_std::{Effect, Effectful, Exit, FiberId, RunError};
 
 use crate::support::{Gate, Observed, Plain, SpanEvent, on_child, start};
 
@@ -18,9 +18,8 @@ async fn the_tracer_sees_nested_spans_start_and_end_with_their_exits() {
     let outer = Effect::sleep(second).zip_right(inner).with_span("outer");
     let succeeding: Plain<u8, &str> = Effect::succeed(1).with_span("lookup");
 
-    let result = observed
-        .run(on_child(outer.zip_right(Effect::fail("unreachable")).or_else(succeeding)))
-        .await;
+    let result =
+        observed.run(on_child(outer.zip_right(Effect::fail("unreachable")).or(succeeding))).await;
     let Ok((fiber, exit)) = result else { panic!("the child's exit was lost: {result:?}") };
 
     assert_eq!(exit.into_result().ok(), Some(1));
@@ -50,7 +49,7 @@ async fn an_interrupted_span_still_ends() {
 
     let Ok((fiber, exit)) = observed.run(program).await else { panic!("the program failed") };
 
-    assert!(exit.has_interrupts());
+    assert!(exit.has_interruption());
     assert_eq!(
         observed.tracer.events(),
         [

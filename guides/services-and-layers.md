@@ -13,10 +13,10 @@ The precise contracts live in the rustdoc of [`Service` and `Has`](../crates/eff
 
 ## How to use it
 
-1. Declare a service with `#[service("namespace/Name")]` on its struct. The attribute gives it a stable identifier and helpers: `Name::get()`, `Name::use_sync(f)`, and the layers `Name::layer(value)`, `Name::layer_effect(effect)`, and `Name::layer_scoped(scoped_effect)`.
-2. Require it by writing effects generic over their environment: `fn load<R: Has<CartStore>>() -> Effect<Cart, Error, R>`, or `#[effect_fn(requires(CartStore))]` with `R` as the return type's third argument. Inside a body, `yield_!(CartStore)` gives an `Arc<CartStore>`.
-3. Provide one service directly with `effect.provide_service(value)`, or provide a layer with `effect.provide(layer)`. A layer that needs other services gets them with `layer.provide(dependency)`.
-4. Name the environment of an application with `#[environment] struct AppEnv(CartStore, Audit);`. Its generated `AppEnv::layer(cart_store_layer, audit_layer)` takes exactly one layer per service, in order, and builds them all; `merge_layers!(a, b)` does the same without a name.
+1. Declare a service with bare `#[service]` on a `trait: Send + Sync`, struct, or enum. Its default ID is `<module_path>::<Name>`; pass `#[service("namespace/Name")]` when the ID must remain stable across moves or runtimes. A trait service is accessed as `dyn Trait` and stored as an `Arc<dyn Trait>`.
+2. Require a trait service with `R: Has<dyn CartStore>`, or `#[effect_fn(requires(dyn CartStore))]`. Inside a body, `yield_!(dyn CartStore)` gives an `Arc<dyn CartStore>`. Concrete implementors inherit `into_layer`, `layer`, `layer_effect`, and `layer_scoped`; `<dyn CartStore>::layer_arc` accepts an existing shared implementation.
+3. Provide a value service with `effect.provide_service(value)`, a trait service with `effect.provide_service_arc(arc)`, or a layer with `effect.provide(layer)`. A layer that needs other services gets them with `layer.provide(dependency)`.
+4. Name the environment of an application with `#[layer] struct AppEnv(dyn CartStore, Audit);`. Its generated `AppEnv::layer(cart_store_layer, audit_layer)` takes exactly one layer per service, in order, and builds them all; `merge_layers!(a, b)` does the same without a name.
 5. Run effects that need the environment through a `ManagedRuntime`. It builds the layer on the first run, shares the services with every later run, and releases them when you call `dispose`.
 6. To provide some services and leave the rest to the caller, use `provide_service!(Service => value, in: effect, remaining: [Other])` or `provide!(layer, in: effect, remaining: [Other])`.
 
@@ -35,7 +35,7 @@ struct Audit {
     prefix: &'static str,
 }
 
-#[environment]
+#[layer]
 struct AppEnv(CartStore, Audit);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,7 +57,7 @@ async fn main() {
         CartStore::layer(CartStore { carts: vec!["42"] }),
         Audit::layer(Audit { prefix: "cart " }),
     );
-    let runtime = ManagedRuntime::make(layer);
+    let runtime = ManagedRuntime::new(layer);
 
     assert_eq!(runtime.run(load_cart("42".into())).await.ok().as_deref(), Some("cart 42"));
     let missing = runtime.run(load_cart("7".into())).await;
@@ -77,3 +77,5 @@ Leaving out `Audit::layer(…)`, passing the layer of another service, or runnin
 - `ManagedRuntime::run` returns `RunError::Layer(cause)` when the layer fails to build, and every later run fails the same way. Runs after `dispose` fail with `RunError::Layer` too.
 - `merge_layers!`, `provide_service!`, and `provide!` must see each service's type: write `Service => layer`, or a call such as `Service::layer(…)` the macro can read it from. An environment layer passed to `provide!` lists its services: `[CartStore, Audit] => layer`.
 - `provide_service!` and `provide!` work on effects still generic over their environment. For an effect with a concrete environment, use `.provide_service` or `.provide`.
+- Trait services must be dyn-compatible and have no generic parameters. Async trait methods should return an `Effect` rather than use native `async fn`, which is not dyn-compatible.
+- `Context::new(value)` and `Context::from_arc(arc)` construct contexts synchronously. `get::<S>()` borrows `&S`; `try_get::<S>()` returns `None` when the service is absent. Both value and trait services share their original `Arc` across effect lookups.

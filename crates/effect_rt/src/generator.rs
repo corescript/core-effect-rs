@@ -3,14 +3,14 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
-use crate::effect::RawEffect;
+use crate::effect::Effect;
 use crate::sync::lock;
-use crate::value::RawValue;
+use crate::value::Value;
 
 #[derive(Default)]
 struct SlotState {
-    yielded: Option<RawEffect>,
-    resumed: Option<RawValue>,
+    yielded: Option<Effect>,
+    resumed: Option<Value>,
     overlapping_yields: bool,
 }
 
@@ -25,14 +25,14 @@ pub struct GenSlot {
 
 /// What the fiber finds in a generator's slot after polling it.
 pub(crate) enum Yielded {
-    Effect(RawEffect),
+    Effect(Effect),
     Nothing,
     Overlapping,
 }
 
 impl GenSlot {
     /// Suspends the generator until the fiber has run `effect`, then returns its value.
-    pub fn yield_effect(&self, effect: RawEffect) -> GenYield {
+    pub fn yield_effect(&self, effect: Effect) -> GenYield {
         GenYield { slot: self.clone(), effect: Some(effect) }
     }
 
@@ -44,7 +44,7 @@ impl GenSlot {
         state.yielded.take().map_or(Yielded::Nothing, Yielded::Effect)
     }
 
-    pub(crate) fn resume(&self, value: RawValue) {
+    pub(crate) fn resume(&self, value: Value) {
         lock(&self.state).resumed = Some(value);
     }
 }
@@ -59,13 +59,13 @@ impl fmt::Debug for GenSlot {
 #[must_use = "a yield does nothing until the generator awaits it"]
 pub struct GenYield {
     slot: GenSlot,
-    effect: Option<RawEffect>,
+    effect: Option<Effect>,
 }
 
 impl Future for GenYield {
-    type Output = RawValue;
+    type Output = Value;
 
-    fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<RawValue> {
+    fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Value> {
         let effect = self.effect.take();
         let mut state = lock(&self.slot.state);
         if let Some(effect) = effect {

@@ -9,12 +9,12 @@ use crate::fiber_id::FiberId;
 
 /// An erased typed failure: the value an effect failed with, and the name of its type.
 #[derive(Clone)]
-pub struct RawFailure {
+pub struct Failure {
     value: Arc<dyn Any + Send + Sync>,
     type_name: &'static str,
 }
 
-impl RawFailure {
+impl Failure {
     /// Erases `error`.
     #[must_use]
     pub fn new<E: Any + Send + Sync>(error: E) -> Self {
@@ -38,7 +38,7 @@ impl RawFailure {
     /// # Errors
     ///
     /// Returns a [`TypeMismatchDefect`] defect when the failure is not an `E`, and a defect when a
-    /// clone of this failure is still alive; use [`RawFailure::take_cloned`] for failures that are
+    /// clone of this failure is still alive; use [`Failure::take_cloned`] for failures that are
     /// shared on purpose.
     pub fn take<E: Any + Send + Sync>(self) -> Result<E, Defect> {
         let actual = self.type_name;
@@ -66,17 +66,17 @@ fn mismatch<E>(actual: &'static str) -> Defect {
     Defect::with_payload(TypeMismatchDefect::new(type_name::<E>(), actual))
 }
 
-impl fmt::Debug for RawFailure {
+impl fmt::Debug for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RawFailure").field("type", &self.type_name).finish_non_exhaustive()
+        f.debug_struct("Failure").field("type", &self.type_name).finish_non_exhaustive()
     }
 }
 
 /// One reason an effect failed, in Effect 4's flattened cause.
 #[derive(Debug, Clone)]
-pub enum RawReason {
+pub enum Reason {
     /// An expected, typed failure.
-    Fail(RawFailure),
+    Fail(Failure),
     /// An unexpected defect.
     Die(Defect),
     /// Interruption, by the fiber that requested it when one did.
@@ -88,12 +88,12 @@ pub enum RawReason {
 
 /// Key–value annotations and span names attached to a cause.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RawCauseAnnotations {
+pub struct CauseAnnotations {
     entries: Vec<(Cow<'static, str>, Arc<str>)>,
     spans: Vec<Arc<str>>,
 }
 
-impl RawCauseAnnotations {
+impl CauseAnnotations {
     /// The value annotated under `key`, the latest one if several were.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -135,21 +135,21 @@ impl RawCauseAnnotations {
 /// Effect 4's flattened cause: every reason an effect failed, with its annotations.
 ///
 /// ```
-/// use effect_rt::{Defect, FiberId, RawCause, RawFailure};
+/// use effect_rt::{Defect, FiberId, Cause, Failure};
 ///
-/// let cause = RawCause::fail(RawFailure::new("not found"))
-///     .combine(RawCause::interrupt(Some(FiberId::new(3))));
-/// assert!(cause.has_fails() && cause.has_interrupts() && !cause.has_dies());
-/// assert!(!cause.has_interrupts_only());
-/// assert!(RawCause::die(Defect::new("bug")).has_dies());
+/// let cause = Cause::fail(Failure::new("not found"))
+///     .combine(Cause::interrupt(Some(FiberId::new(3))));
+/// assert!(cause.has_failure() && cause.has_interruption() && !cause.has_defect());
+/// assert!(!cause.is_interrupted_only());
+/// assert!(Cause::die(Defect::new("bug")).has_defect());
 /// ```
 #[derive(Debug, Clone, Default)]
-pub struct RawCause {
-    reasons: Vec<RawReason>,
-    annotations: RawCauseAnnotations,
+pub struct Cause {
+    reasons: Vec<Reason>,
+    annotations: CauseAnnotations,
 }
 
-impl RawCause {
+impl Cause {
     /// A cause with no reasons.
     #[must_use]
     pub fn empty() -> Self {
@@ -158,26 +158,26 @@ impl RawCause {
 
     /// A cause holding `reasons` in order.
     #[must_use]
-    pub fn from_reasons(reasons: Vec<RawReason>) -> Self {
-        Self { reasons, annotations: RawCauseAnnotations::default() }
+    pub fn from_reasons(reasons: impl IntoIterator<Item = Reason>) -> Self {
+        Self { reasons: reasons.into_iter().collect(), annotations: CauseAnnotations::default() }
     }
 
     /// A typed failure.
     #[must_use]
-    pub fn fail(failure: RawFailure) -> Self {
-        Self::from_reasons(vec![RawReason::Fail(failure)])
+    pub fn fail(failure: Failure) -> Self {
+        Self::from_reasons([Reason::Fail(failure)])
     }
 
     /// A defect.
     #[must_use]
     pub fn die(defect: Defect) -> Self {
-        Self::from_reasons(vec![RawReason::Die(defect)])
+        Self::from_reasons([Reason::Die(defect)])
     }
 
     /// Interruption by `fiber_id`, or from outside any fiber when `None`.
     #[must_use]
     pub fn interrupt(fiber_id: Option<FiberId>) -> Self {
-        Self::from_reasons(vec![RawReason::Interrupt { fiber_id }])
+        Self::from_reasons([Reason::Interrupt { fiber_id }])
     }
 
     /// Every reason of `self`, then every reason of `other` that is not an interruption `self`
@@ -185,8 +185,8 @@ impl RawCause {
     #[must_use]
     pub fn combine(mut self, other: Self) -> Self {
         for reason in other.reasons {
-            let duplicate = matches!(reason, RawReason::Interrupt { fiber_id }
-                if self.reasons.iter().any(|known| matches!(known, RawReason::Interrupt { fiber_id: id } if *id == fiber_id)));
+            let duplicate = matches!(reason, Reason::Interrupt { fiber_id }
+                if self.reasons.iter().any(|known| matches!(known, Reason::Interrupt { fiber_id: id } if *id == fiber_id)));
             if !duplicate {
                 self.reasons.push(reason);
             }
@@ -215,25 +215,25 @@ impl RawCause {
 
     /// The reasons in order.
     #[must_use]
-    pub fn reasons(&self) -> &[RawReason] {
+    pub fn reasons(&self) -> &[Reason] {
         &self.reasons
     }
 
     /// The cause's annotations.
     #[must_use]
-    pub fn annotations(&self) -> &RawCauseAnnotations {
+    pub fn annotations(&self) -> &CauseAnnotations {
         &self.annotations
     }
 
     /// The reasons and annotations, by value.
     #[must_use]
-    pub fn into_parts(self) -> (Vec<RawReason>, RawCauseAnnotations) {
+    pub fn into_parts(self) -> (Vec<Reason>, CauseAnnotations) {
         (self.reasons, self.annotations)
     }
 
-    /// Reassembles a cause from [`RawCause::into_parts`].
+    /// Reassembles a cause from [`Cause::into_parts`].
     #[must_use]
-    pub fn from_parts(reasons: Vec<RawReason>, annotations: RawCauseAnnotations) -> Self {
+    pub fn from_parts(reasons: Vec<Reason>, annotations: CauseAnnotations) -> Self {
         Self { reasons, annotations }
     }
 
@@ -245,27 +245,27 @@ impl RawCause {
 
     /// Whether any reason is a typed failure.
     #[must_use]
-    pub fn has_fails(&self) -> bool {
-        self.reasons.iter().any(|reason| matches!(reason, RawReason::Fail(_)))
+    pub fn has_failure(&self) -> bool {
+        self.reasons.iter().any(|reason| matches!(reason, Reason::Fail(_)))
     }
 
     /// Whether any reason is a defect.
     #[must_use]
-    pub fn has_dies(&self) -> bool {
-        self.reasons.iter().any(|reason| matches!(reason, RawReason::Die(_)))
+    pub fn has_defect(&self) -> bool {
+        self.reasons.iter().any(|reason| matches!(reason, Reason::Die(_)))
     }
 
     /// Whether any reason is an interruption.
     #[must_use]
-    pub fn has_interrupts(&self) -> bool {
-        self.reasons.iter().any(|reason| matches!(reason, RawReason::Interrupt { .. }))
+    pub fn has_interruption(&self) -> bool {
+        self.reasons.iter().any(|reason| matches!(reason, Reason::Interrupt { .. }))
     }
 
     /// Whether the cause has reasons and every one is an interruption.
     #[must_use]
-    pub fn has_interrupts_only(&self) -> bool {
+    pub fn is_interrupted_only(&self) -> bool {
         !self.reasons.is_empty()
-            && self.reasons.iter().all(|reason| matches!(reason, RawReason::Interrupt { .. }))
+            && self.reasons.iter().all(|reason| matches!(reason, Reason::Interrupt { .. }))
     }
 
     /// The fibers that interrupted, without duplicates.
@@ -274,7 +274,7 @@ impl RawCause {
         self.reasons
             .iter()
             .filter_map(|reason| match reason {
-                RawReason::Interrupt { fiber_id } => *fiber_id,
+                Reason::Interrupt { fiber_id } => *fiber_id,
                 _ => None,
             })
             .collect()
@@ -284,18 +284,18 @@ impl RawCause {
     /// what happened without sharing the failure values.
     #[must_use]
     pub fn erase_failures(&self) -> Self {
-        self.map_failures(|_| RawFailure::new(()))
+        self.map_failures(|_| Failure::new(()))
     }
 
     /// A copy of the cause with every typed failure replaced by what `f` makes of it, such as a
     /// deep copy that shares nothing with the original.
     #[must_use]
-    pub fn map_failures(&self, f: impl Fn(&RawFailure) -> RawFailure) -> Self {
+    pub fn map_failures(&self, f: impl Fn(&Failure) -> Failure) -> Self {
         let reasons = self
             .reasons
             .iter()
             .map(|reason| match reason {
-                RawReason::Fail(failure) => RawReason::Fail(f(failure)),
+                Reason::Fail(failure) => Reason::Fail(f(failure)),
                 other => other.clone(),
             })
             .collect();
@@ -305,15 +305,14 @@ impl RawCause {
 
 #[cfg(test)]
 mod tests {
-    use super::{RawCause, RawFailure, RawReason};
+    use super::{Cause, Failure, Reason};
     use crate::defect::{Defect, TypeMismatchDefect};
     use crate::fiber_id::FiberId;
 
     #[test]
     fn combining_keeps_every_reason_but_repeated_interruptions() {
-        let first =
-            RawCause::interrupt(Some(FiberId::new(1))).combine(RawCause::die(Defect::new("bug")));
-        let second = RawCause::interrupt(Some(FiberId::new(1))).combine(RawCause::interrupt(None));
+        let first = Cause::interrupt(Some(FiberId::new(1))).combine(Cause::die(Defect::new("bug")));
+        let second = Cause::interrupt(Some(FiberId::new(1))).combine(Cause::interrupt(None));
         let combined = first.combine(second);
 
         assert_eq!(combined.reasons().len(), 3);
@@ -322,13 +321,13 @@ mod tests {
 
     #[test]
     fn interrupts_only_requires_at_least_one_reason() {
-        assert!(!RawCause::empty().has_interrupts_only());
-        assert!(RawCause::interrupt(None).has_interrupts_only());
+        assert!(!Cause::empty().is_interrupted_only());
+        assert!(Cause::interrupt(None).is_interrupted_only());
     }
 
     #[test]
     fn failures_move_out_once_and_clone_when_shared() {
-        let failure = RawFailure::new(String::from("missing"));
+        let failure = Failure::new(String::from("missing"));
         let kept = failure.clone();
 
         assert!(failure.clone().take::<String>().is_err());
@@ -338,25 +337,25 @@ mod tests {
 
     #[test]
     fn failures_of_another_type_are_mismatches() {
-        let defect = RawFailure::new(4_u8).take::<String>().unwrap_err();
+        let defect = Failure::new(4_u8).take::<String>().unwrap_err();
         assert!(defect.payload::<TypeMismatchDefect>().is_some());
     }
 
     #[test]
     fn erasing_failures_keeps_the_shape_of_the_cause() {
-        let cause = RawCause::fail(RawFailure::new(9_u32)).combine(RawCause::interrupt(None));
+        let cause = Cause::fail(Failure::new(9_u32)).combine(Cause::interrupt(None));
         let erased = cause.erase_failures();
 
         assert!(
-            matches!(erased.reasons(), [RawReason::Fail(unit), RawReason::Interrupt { fiber_id: None }]
+            matches!(erased.reasons(), [Reason::Fail(unit), Reason::Interrupt { fiber_id: None }]
             if unit.downcast_ref::<()>().is_some())
         );
     }
 
     #[test]
     fn annotations_and_spans_survive_combination() {
-        let cause = RawCause::die(Defect::new("bug")).annotate("request", "42").with_span("load");
-        let combined = cause.combine(RawCause::empty().with_span("load").with_span("handler"));
+        let cause = Cause::die(Defect::new("bug")).annotate("request", "42").with_span("load");
+        let combined = cause.combine(Cause::empty().with_span("load").with_span("handler"));
 
         assert_eq!(combined.annotations().get("request"), Some("42"));
         assert_eq!(combined.annotations().spans().collect::<Vec<_>>(), vec!["load", "handler"]);

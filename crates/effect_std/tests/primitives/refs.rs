@@ -1,10 +1,10 @@
-use effect_std::{Effect, Ref, RunError};
+use effect_std::{Effect, Effectful, Ref, RunError};
 
 use crate::support::{Plain, now};
 
 #[test]
 fn reads_and_writes_follow_effect_semantics() {
-    let cell = Ref::make_unsafe(1_i32);
+    let cell = Ref::new(1_i32);
 
     assert_eq!(now(cell.get::<(), _>()), 1);
     now(cell.set::<(), _>(5));
@@ -18,7 +18,7 @@ fn reads_and_writes_follow_effect_semantics() {
 
 #[test]
 fn partial_updates_change_the_value_only_when_they_apply() {
-    let cell = Ref::make_unsafe(String::from("draft"));
+    let cell = Ref::new(String::from("draft"));
 
     now(cell.update_some::<(), _>(|_| None));
     assert_eq!(now(cell.get::<(), _>()), "draft");
@@ -43,7 +43,7 @@ fn make_creates_a_fresh_cell_each_run() {
 
 #[test]
 fn clones_share_the_cell() {
-    let cell = Ref::make_unsafe(0_u8);
+    let cell = Ref::new(0_u8);
     let alias = cell.clone();
 
     now(alias.update::<(), _>(|n| n + 1));
@@ -52,7 +52,7 @@ fn clones_share_the_cell() {
 
 #[test]
 fn a_panicking_update_dies_and_leaves_the_value_unchanged() {
-    let cell = Ref::make_unsafe(4_u8);
+    let cell = Ref::new(4_u8);
     let panicking: Plain<()> = cell.update(|_| panic!("bad update"));
 
     assert!(matches!(panicking.run_sync(), Err(RunError::Defect(_))));
@@ -61,7 +61,7 @@ fn a_panicking_update_dies_and_leaves_the_value_unchanged() {
 
 #[tokio::test]
 async fn ref_effects_unify_with_any_failure_type() {
-    let cell = Ref::make_unsafe(2_u32);
+    let cell = Ref::new(2_u32);
     let program: Effect<u32, String> =
         cell.update(|n| n * 21).zip_right(cell.get()).flat_map(|n| {
             if n == 42 { Effect::succeed(n) } else { Effect::fail(String::from("wrong")) }

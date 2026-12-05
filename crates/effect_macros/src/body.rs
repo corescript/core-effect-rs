@@ -2,7 +2,7 @@
 //! with `#[effect_fn]`.
 
 use proc_macro2::{Ident, Span, TokenStream, TokenTree};
-use quote::quote;
+use quote::{ToTokens, quote};
 use syn::parse::{ParseStream, Parser};
 use syn::{Block, Error, LitStr, Stmt, Token};
 
@@ -95,7 +95,7 @@ pub(crate) fn expand_macro(input: TokenStream) -> syn::Result<TokenStream> {
         quote!(let #ident = ::core::clone::Clone::clone(&#ident);)
     });
     let effect = generator(&krate, kind, body.tokens, &captures);
-    let effect = with_span(&krate, kind, effect, body.span_name.as_ref());
+    let effect = with_span(&krate, effect, body.span_name.map(|name| name.to_token_stream()));
     Ok(quote!({ #(#keep_originals)* #effect }))
 }
 
@@ -126,7 +126,7 @@ pub(crate) fn generator(
     captures: &[Capture],
 ) -> TokenStream {
     let yielder = Ident::new("__effect_yielder", Span::mixed_site());
-    let lowering = Lowering { krate, yielder: &yielder, scoped: kind != Kind::Effect };
+    let lowering = Lowering { yielder: &yielder };
     let body = lowering.rewrite(tokens);
     let rebinds = captures.iter().map(Capture::rebind);
     let constructor = match kind {
@@ -145,18 +145,15 @@ pub(crate) fn generator(
     }
 }
 
-/// `effect`, run inside the span `span_name` when there is one.
+/// `effect`, run inside the span `span_name` when there is one. `Effectful::with_span` reports
+/// the span to the fiber's tracer for an `Effect` and a `ScopedEffect` alike.
 pub(crate) fn with_span(
     krate: &TokenStream,
-    kind: Kind,
     effect: TokenStream,
-    span_name: Option<&LitStr>,
+    span_name: Option<TokenStream>,
 ) -> TokenStream {
-    match (span_name, kind) {
-        (None, _) => effect,
-        (Some(name), Kind::ScopedEffect) => {
-            quote!(#krate::__private::scoped_with_span(#effect, #name))
-        }
-        (Some(name), Kind::Effect | Kind::Scoped) => quote!(#effect.with_span(#name)),
+    match span_name {
+        None => effect,
+        Some(name) => quote!(#krate::Effectful::with_span(#effect, #name)),
     }
 }

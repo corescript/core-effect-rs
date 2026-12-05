@@ -1,8 +1,9 @@
+use std::any::Any;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use effect_rt::RawContext;
+use effect_rt::Context as RawContext;
 
 use crate::requirements::{Has, NoRequirements, Service, Single};
 
@@ -35,7 +36,30 @@ pub trait Reference: Send + Sync + 'static {
 /// The services and references an environment `R` provides.
 ///
 /// Services are looked up by their [`Service::ID`]; `R`'s [`Has`] bounds prove at compile time
-/// which services are present.
+/// which services are present. A context holds each service as an `Arc<S>`, so it holds unsized
+/// services such as `dyn CartStore` exactly as it holds sized ones.
+///
+/// ```
+/// use std::sync::Arc;
+/// use effect_std::{Context, Service, Single};
+///
+/// trait Greeter: Send + Sync {
+///     fn greet(&self) -> String;
+/// }
+/// impl Service for dyn Greeter {
+///     const ID: &'static str = "example/Greeter";
+/// }
+///
+/// struct English;
+/// impl Greeter for English {
+///     fn greet(&self) -> String {
+///         String::from("Hello")
+///     }
+/// }
+///
+/// let context: Context<Single<dyn Greeter>> = Context::from_arc(Arc::new(English));
+/// assert_eq!(context.get::<dyn Greeter>().greet(), "Hello");
+/// ```
 pub struct Context<R = NoRequirements> {
     raw: RawContext,
     _marker: PhantomData<fn() -> R>,
@@ -49,11 +73,27 @@ impl Context<NoRequirements> {
     }
 }
 
+impl Default for Context<NoRequirements> {
+    /// A context with no services, like [`Context::empty`].
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
 impl<S: Service> Context<Single<S>> {
     /// A context holding `service`.
     #[must_use]
-    pub fn make(service: S) -> Self {
-        Self::from_raw_unchecked(RawContext::empty().insert(S::ID, Arc::new(service)))
+    pub fn new(service: S) -> Self {
+        Self::from_arc(Arc::new(service))
+    }
+}
+
+impl<S: Service + ?Sized> Context<Single<S>> {
+    /// A context holding the shared `service`, which may be unsized, such as an
+    /// `Arc<dyn CartStore>`.
+    #[must_use]
+    pub fn from_arc(service: Arc<S>) -> Self {
+        Self::from_raw_unchecked(RawContext::empty().insert(S::ID, service_entry(service)))
     }
 }
 
@@ -69,11 +109,11 @@ impl<R> Context<R> {
     /// Panics if the context lacks `S` although `R: Has<S>`, which only a context assembled
     /// around this crate's checks can cause.
     #[must_use]
-    pub fn get<S: Service>(&self) -> &S
+    pub fn get<S: Service + ?Sized>(&self) -> &S
     where
         R: Has<S>,
     {
-        match self.get_option::<S>() {
+        match self.try_get::<S>() {
             Some(service) => service,
             None => panic!("the context lacks the service `{}` its environment requires", S::ID),
         }
@@ -81,13 +121,13 @@ impl<R> Context<R> {
 
     /// The service `S`, if present.
     #[must_use]
-    pub fn get_option<S: Service>(&self) -> Option<&S> {
-        self.raw.get(S::ID).and_then(|entry| entry.downcast_ref::<S>())
+    pub fn try_get<S: Service + ?Sized>(&self) -> Option<&S> {
+        self.raw.get(S::ID).and_then(stored_service::<S>).map(|service| &**service)
     }
 
     /// The value of the reference `Ref`, or its default when the context does not set it.
     #[must_use]
-    pub fn get_reference<Ref: Reference>(&self) -> Ref::Value {
+    pub fn reference<Ref: Reference>(&self) -> Ref::Value {
         reference_value::<Ref>(&self.raw)
     }
 
@@ -108,6 +148,19 @@ impl<R> Context<R> {
     pub fn as_raw(&self) -> &RawContext {
         &self.raw
     }
+}
+
+/// The erased entry a context stores for the service `S`: its `Arc<S>`, erased once more, so
+/// sized and unsized services share one representation.
+pub(crate) fn service_entry<S: Service + ?Sized>(service: Arc<S>) -> Arc<dyn Any + Send + Sync> {
+    Arc::new(service)
+}
+
+/// The service `S` in an erased context entry; `None` when the entry is not an `S`.
+pub(crate) fn stored_service<S: Service + ?Sized>(
+    entry: &Arc<dyn Any + Send + Sync>,
+) -> Option<&Arc<S>> {
+    entry.downcast_ref::<Arc<S>>()
 }
 
 pub(crate) fn reference_value<Ref: Reference>(raw: &RawContext) -> Ref::Value {

@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 
-use effect_std::{Effect, NoRequirements, RunError};
+use effect_std::{Effect, Effectful, NoRequirements, RunError};
 
 use crate::support::{Gate, Log, entries, record};
 
@@ -29,10 +29,10 @@ async fn finalizers_observe_how_the_effect_ended() {
     let (exit_log, error_log, interrupt_log) = (log.clone(), log.clone(), log.clone());
     let failing: Plain<u8, &str> = Effect::fail("bad")
         .on_exit(move |exit| {
-            record(&exit_log, if exit.has_fails() { "exit: failed" } else { "exit: other" })
+            record(&exit_log, if exit.has_failure() { "exit: failed" } else { "exit: other" })
         })
         .on_error(move |cause| {
-            record(&error_log, if cause.has_fails() { "error seen" } else { "no error" })
+            record(&error_log, if cause.has_failure() { "error seen" } else { "no error" })
         })
         .on_interrupt(move |_| record(&interrupt_log, "interrupted"));
 
@@ -105,8 +105,8 @@ where
 #[tokio::test]
 async fn a_failure_whose_handler_interruption_skips_ends_the_fiber_interrupted_not_mistyped() {
     let mapped = fail_while_interrupted(|failing| failing.map_error(str::len)).await;
-    assert!(mapped.has_interrupts() && !mapped.has_dies() && !mapped.has_fails());
+    assert!(mapped.has_interruption() && !mapped.has_defect() && !mapped.has_failure());
 
-    let recovered = fail_while_interrupted(|failing| failing.either::<u32>().map(|_| 0)).await;
-    assert!(recovered.has_interrupts() && !recovered.has_dies() && !recovered.has_fails());
+    let recovered = fail_while_interrupted(|failing| failing.result::<u32>().map(|_| 0)).await;
+    assert!(recovered.has_interruption() && !recovered.has_defect() && !recovered.has_failure());
 }

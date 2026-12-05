@@ -6,9 +6,9 @@ struct Store;
 #[service("ui/Logger")]
 struct Logger;
 
-#[environment]
-struct AppEnv(Store, Logger);
+#[layer]
+struct AppLayer(Store, Logger);
 
 fn main() {
-    let _layer: Layer<AppEnv> = AppEnv::layer(Store::layer(Store));
+    let _layer: Layer<AppLayer> = AppLayer::layer(Store::layer(Store));
 }

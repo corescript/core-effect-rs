@@ -1,4 +1,4 @@
-use effect_std::{Context, Effect, LogEntry, LogLevel, references::MinimumLogLevel};
+use effect_std::{Context, Effect, Effectful, LogEntry, LogLevel, references::MinimumLogLevel};
 
 use crate::support::{Observed, Plain};
 
@@ -61,7 +61,7 @@ async fn entries_below_the_minimum_level_never_reach_the_logger() {
 async fn the_default_minimum_level_is_info() {
     let observed = Observed::new();
 
-    assert_eq!(Context::empty().get_reference::<MinimumLogLevel>(), LogLevel::Info);
+    assert_eq!(Context::empty().reference::<MinimumLogLevel>(), LogLevel::Info);
     assert_eq!(observed.run(every_level()).await.ok(), Some(()));
     assert_eq!(observed.logger.messages(), ["log", "info", "warning", "error", "fatal"]);
 }

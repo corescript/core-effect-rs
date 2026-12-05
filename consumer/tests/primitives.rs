@@ -3,8 +3,8 @@
 use std::convert::Infallible;
 
 use effect_std::{
-    Cause, Deferred, Dequeue, Effect, Enqueue, Latch, PubSub, Queue, QueueError, QueueStrategy,
-    Ref, RunError, ScopedEffect, Semaphore, Subscription, SynchronizedRef,
+    Cause, Deferred, Dequeue, Effect, Effectful, Enqueue, Latch, PubSub, Queue, QueueError,
+    QueueStrategy, Ref, RunError, ScopedEffect, Semaphore, Subscription, SynchronizedRef,
 };
 
 fn assert_send_sync<T: Send + Sync>() {}
@@ -28,7 +28,7 @@ async fn a_queue_delivers_its_items_then_reports_its_end() {
         y.run(queue.offer_all([1, 2, 3])).await;
         y.run(queue.end()).await;
         let taken = y.run(queue.take_all()).await;
-        let after_end = y.run(queue.take().either()).await;
+        let after_end = y.run(queue.take().result()).await;
         Ok((taken, matches!(after_end, Err(QueueError::Done))))
     });
     assert_eq!(program.run().await.ok(), Some((vec![1, 2, 3], true)));
@@ -38,7 +38,7 @@ async fn a_queue_delivers_its_items_then_reports_its_end() {
 fn a_failed_queue_fails_its_takers_with_the_typed_error() {
     let queue = Queue::<u32, String>::make::<Infallible, _>(1, QueueStrategy::Dropping).run_sync();
     let queue = queue.unwrap_or_else(|error| panic!("{error}"));
-    assert!(queue.fail_cause_unsafe(Cause::fail(String::from("broken"))));
+    assert!(queue.fail_cause_sync(Cause::fail(String::from("broken"))));
     assert!(matches!(
         queue.take().run_sync(),
         Err(RunError::Fail(QueueError::Error(error))) if error == "broken"
@@ -48,8 +48,8 @@ fn a_failed_queue_fails_its_takers_with_the_typed_error() {
 #[tokio::test]
 async fn a_deferred_and_a_latch_coordinate_fibers() {
     let program: Effect<u32> = Effect::generator(|y| async move {
-        let (deferred, latch) = (Deferred::<u32>::make_unsafe(), Latch::make_unsafe(false));
-        let waiter = y.run(latch.when_open(deferred.await_()).fork_child()).await;
+        let (deferred, latch) = (Deferred::<u32>::new(), Latch::new(false));
+        let waiter = y.run(latch.when_open(deferred.wait()).fork_child()).await;
         y.run(deferred.succeed(42)).await;
         y.run(latch.open()).await;
         Ok(y.run(waiter.join()).await)
@@ -59,7 +59,7 @@ async fn a_deferred_and_a_latch_coordinate_fibers() {
 
 #[tokio::test]
 async fn refs_semaphores_and_pubsubs_compose() {
-    let (counter, semaphore) = (Ref::make_unsafe(0_u32), Semaphore::make_unsafe(1));
+    let (counter, semaphore) = (Ref::new(0_u32), Semaphore::new(1));
     let program: Effect<Vec<u32>> = Effect::scoped(ScopedEffect::generator(move |y| {
         let (counter, semaphore) = (counter.clone(), semaphore.clone());
         async move {

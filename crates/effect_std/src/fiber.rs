@@ -2,7 +2,10 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock};
 
-use effect_rt::{AsyncStart, Defect, FiberId, RawEffect, RawExit, RawFiber, RawValue};
+use effect_rt::{
+    AsyncStart, Defect, Effect as RawEffect, Exit as RawExit, Fiber as RawFiber, FiberId,
+    Value as RawValue,
+};
 
 use crate::convert::{exit_from_raw, exit_to_raw, succeed_once, typed};
 use crate::effect::Effect;
@@ -10,8 +13,9 @@ use crate::exit::Exit;
 
 /// A running or finished fiber whose effect succeeds with an `A` or fails with an `E`.
 ///
-/// Joining moves the value out, so it works for any `A`; [`Fiber::into_shared`] makes a
-/// [`SharedFiber`] that many callers can join when `A` and `E` are `Clone`.
+/// Joining moves the value out, so it works for any `A`; [`Fiber::into_shared`], or `From`,
+/// makes a [`SharedFiber`] that many callers can join when `A` and `E` are `Clone`.
+#[must_use = "a fiber's failure is lost unless it is joined, awaited, or interrupted"]
 pub struct Fiber<A, E> {
     raw: Arc<RawFiber>,
     _marker: PhantomData<fn() -> Result<A, E>>,
@@ -51,7 +55,6 @@ where
     E: Send + Sync + 'static,
 {
     /// Waits, interruptibly, for the fiber and succeeds with its [`Exit`].
-    #[must_use]
     pub fn await_exit<E2, R>(self) -> Effect<Exit<A, E>, E2, R> {
         Effect::from_raw_unchecked(
             self.raw
@@ -61,14 +64,12 @@ where
     }
 
     /// Waits for the fiber, then succeeds with its value or fails with its cause.
-    #[must_use]
     pub fn join<R>(self) -> Effect<A, E, R> {
         Effect::from_raw_unchecked(self.raw.join())
     }
 
     /// Interrupts the fiber on behalf of the running fiber, waits for it, and succeeds with its
     /// [`Exit`].
-    #[must_use]
     pub fn interrupt<E2, R>(self) -> Effect<Exit<A, E>, E2, R> {
         Effect::from_raw_unchecked(
             self.raw
@@ -78,7 +79,6 @@ where
     }
 
     /// Interrupts the fiber on behalf of `by`, waits for it, and succeeds with its [`Exit`].
-    #[must_use]
     pub fn interrupt_as<E2, R>(self, by: FiberId) -> Effect<Exit<A, E>, E2, R> {
         let fiber = self.raw;
         let interrupted = RawEffect::suspend(move || {
@@ -98,6 +98,17 @@ where
         E: Clone,
     {
         SharedFiber { raw: self.raw, exit: Arc::new(OnceLock::new()) }
+    }
+}
+
+/// A fiber many callers can join, like [`Fiber::into_shared`].
+impl<A, E> From<Fiber<A, E>> for SharedFiber<A, E>
+where
+    A: Clone + Send + Sync + 'static,
+    E: Clone + Send + Sync + 'static,
+{
+    fn from(fiber: Fiber<A, E>) -> Self {
+        fiber.into_shared()
     }
 }
 
@@ -125,7 +136,6 @@ where
     }
 
     /// Waits, interruptibly, for the fiber and succeeds with a clone of its [`Exit`].
-    #[must_use]
     pub fn await_exit<E2, R>(&self) -> Effect<Exit<A, E>, E2, R> {
         let (fiber, exit) = (Arc::clone(&self.raw), Arc::clone(&self.exit));
         Effect::from_raw_unchecked(RawEffect::async_with(move |_| {
@@ -144,7 +154,6 @@ where
     }
 
     /// Waits for the fiber, then succeeds with a clone of its value or fails with its cause.
-    #[must_use]
     pub fn join<R>(&self) -> Effect<A, E, R> {
         Effect::from_raw_unchecked(
             self.await_exit::<E, R>()
@@ -195,7 +204,6 @@ impl InterruptHandle {
     }
 
     /// Asks the fiber to stop on behalf of the running fiber, without waiting.
-    #[must_use]
     pub fn interrupt_fork<E, R>(&self) -> Effect<(), E, R> {
         let fiber = Arc::clone(&self.0);
         Effect::from_raw_unchecked(RawEffect::with_fiber(move |current| {
@@ -206,7 +214,6 @@ impl InterruptHandle {
 
     /// Interrupts the fiber on behalf of the running fiber and waits until it has finished,
     /// leaving its exit for whoever joins it.
-    #[must_use]
     pub fn interrupt<E, R>(&self) -> Effect<(), E, R> {
         let fiber = Arc::clone(&self.0);
         Effect::from_raw_unchecked(RawEffect::with_fiber(move |current| {
@@ -223,11 +230,10 @@ impl InterruptHandle {
     }
 
     /// Succeeds with what the fiber's exit was, without its values, once it has finished.
-    #[must_use]
     pub fn poll<E, R>(&self) -> Effect<Option<Exit<(), ()>>, E, R> {
         let fiber = Arc::clone(&self.0);
         Effect::from_raw_unchecked(RawEffect::suspend(move || {
-            succeed_once(fiber.poll_exit().map(exit_from_raw::<(), ()>))
+            succeed_once(fiber.poll().map(exit_from_raw::<(), ()>))
         }))
     }
 }
@@ -240,21 +246,35 @@ impl fmt::Debug for InterruptHandle {
 
 impl<A, E> Fiber<A, E> {
     /// Succeeds with what the fiber's exit was, without its values, once it has finished.
-    #[must_use]
     pub fn poll<E2, R>(&self) -> Effect<Option<Exit<(), ()>>, E2, R> {
         self.interrupt_handle().poll()
     }
 
     /// Succeeds with whether the fiber has finished.
-    #[must_use]
     pub fn is_done<E2, R>(&self) -> Effect<bool, E2, R> {
         let fiber = Arc::clone(&self.raw);
         Effect::from_raw_unchecked(RawEffect::suspend(move || succeed_once(fiber.is_done())))
     }
 
     /// Asks the fiber to stop on behalf of the running fiber, without waiting.
-    #[must_use]
     pub fn interrupt_fork<E2, R>(&self) -> Effect<(), E2, R> {
         self.interrupt_handle().interrupt_fork()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::convert::Infallible;
+
+    use super::SharedFiber;
+    use crate::effect::Effect;
+    use crate::requirements::NoRequirements;
+
+    #[tokio::test]
+    async fn a_fiber_converts_into_a_shared_fiber_every_caller_can_join() {
+        let shared: SharedFiber<u8, Infallible> = Effect::<u8>::succeed(4).run_fork().into();
+        let first = shared.join::<NoRequirements>().run().await;
+        let second = shared.join::<NoRequirements>().run().await;
+        assert_eq!((first.ok(), second.ok()), (Some(4), Some(4)));
     }
 }

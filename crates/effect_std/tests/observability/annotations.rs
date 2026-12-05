@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use effect_std::{Effect, LogSpan};
+use effect_std::{Effect, Effectful, LogSpan};
 
 use crate::support::{Observed, Plain, on_child, start};
 

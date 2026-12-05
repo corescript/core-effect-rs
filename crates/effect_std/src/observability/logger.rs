@@ -12,7 +12,7 @@ use crate::observability::entry::LogEntry;
 ///
 /// ```
 /// use std::sync::{Arc, Mutex};
-/// use effect_std::{Context, Effect, LogEntry, Logger, references};
+/// use effect_std::{Context, Effect, Effectful, LogEntry, Logger, references};
 ///
 /// #[derive(Default)]
 /// struct Capture(Mutex<Vec<String>>);

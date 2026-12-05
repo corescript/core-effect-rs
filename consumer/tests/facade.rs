@@ -29,7 +29,7 @@ async fn the_prelude_is_enough_to_write_and_run_a_program() {
 #[test]
 fn each_crate_is_reachable_through_its_documented_path() {
     let typed: core_effect::std::Effect<u8> = core_effect::Effect::succeed(1);
-    let raw: core_effect::rt::RawEffect = typed.into_raw();
-    let exit = core_effect::rt::run_sync(raw, core_effect::rt::RawContext::empty());
+    let raw: core_effect::rt::Effect = typed.into_raw();
+    let exit = core_effect::rt::run_sync(raw, core_effect::rt::Context::empty());
     assert!(exit.is_success());
 }

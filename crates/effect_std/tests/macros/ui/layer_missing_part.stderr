@@ -1,0 +1,16 @@
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+  --> tests/macros/ui/layer_missing_part.rs:13:35
+   |
+13 |     let _layer: Layer<AppLayer> = AppLayer::layer(Store::layer(Store));
+   |                                   ^^^^^^^^^^^^^^^--------------------- argument #2 of type `effect_std::Layer<Single<Logger>>` is missing
+   |
+note: associated function defined here
+  --> tests/macros/ui/layer_missing_part.rs:9:1
+   |
+ 9 | #[layer]
+   | ^^^^^^^^
+   = note: this error originates in the attribute macro `layer` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: provide the argument
+   |
+13 |     let _layer: Layer<AppLayer> = AppLayer::layer(Store::layer(Store), /* Layer<Single<Logger>> */);
+   |                                                                      +++++++++++++++++++++++++++++

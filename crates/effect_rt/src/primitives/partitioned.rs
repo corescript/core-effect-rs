@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 
-use crate::effect::RawEffect;
-use crate::exit::RawExit;
+use crate::effect::Effect;
+use crate::exit::Exit;
 use crate::primitives::wait::{or_wait, wait_until};
 use crate::sync::lock;
+use crate::value::Value;
 
 /// A fiber waiting for permits: how many it still needs.
 struct Waiter {
@@ -159,18 +160,18 @@ impl<K: Eq> Drop for Request<K> {
 /// permits it had received.
 ///
 /// ```
-/// use effect_rt::{RawContext, RawEffect, RawPartitionedSemaphore};
+/// use effect_rt::{Context, Effect, PartitionedSemaphore};
 ///
-/// let semaphore = RawPartitionedSemaphore::new(3);
-/// let effect = semaphore.with_permits("tenant-a", 2, RawEffect::unit());
-/// assert!(effect_rt::run_sync(effect, RawContext::empty()).is_success());
+/// let semaphore = PartitionedSemaphore::new(3);
+/// let effect = semaphore.with_permits("tenant-a", 2, Effect::unit());
+/// assert!(effect_rt::run_sync(effect, Context::empty()).is_success());
 /// assert_eq!(semaphore.available(), 3);
 /// ```
-pub struct RawPartitionedSemaphore<K> {
+pub struct PartitionedSemaphore<K> {
     inner: Arc<Inner<K>>,
 }
 
-impl<K> RawPartitionedSemaphore<K>
+impl<K> PartitionedSemaphore<K>
 where
     K: Eq + Hash + Clone + Send + Sync + 'static,
 {
@@ -201,36 +202,36 @@ where
 
     /// Waits, interruptibly, until the partition `key` has received `permits` permits. Asking
     /// for more permits than the semaphore has never completes.
-    #[must_use]
-    pub fn take(&self, key: K, permits: usize) -> RawEffect {
+    pub fn take(&self, key: K, permits: usize) -> Effect {
         if permits > self.inner.capacity {
-            return RawEffect::never();
+            return Effect::never();
         }
         let (attempting, waiting) = (Arc::clone(&self.inner), Arc::clone(&self.inner));
         or_wait(
-            move || lock(&attempting.state).try_take(permits).then(RawExit::unit),
+            move || lock(&attempting.state).try_take(permits).then(Exit::unit),
             move || queued(Arc::clone(&waiting), key.clone(), permits),
         )
     }
 
     /// Releases `permits` permits, handing them to waiters first; returns how many are free.
     #[expect(clippy::must_use_candidate, reason = "the result only reports what the call changed")]
-    pub fn release_unsafe(&self, permits: usize) -> usize {
+    pub fn release_sync(&self, permits: usize) -> usize {
         self.inner.release(permits)
+    }
+
+    /// [`PartitionedSemaphore::release_sync`] as an effect succeeding with the free permits
+    /// (`usize`).
+    pub fn release(&self, permits: usize) -> Effect {
+        let inner = Arc::clone(&self.inner);
+        Effect::from_fn(move || Exit::Success(Value::owned(inner.release(permits))))
     }
 
     /// Runs `effect` holding `permits` permits for the partition `key`: waits for them
     /// interruptibly, takes and releases them uninterruptibly, and runs `effect` with the
     /// caller's interruptibility. The permits are released however `effect` ends.
-    #[must_use]
-    pub fn with_permits(&self, key: K, permits: usize, effect: RawEffect) -> RawEffect {
-        let take = self.take(key, permits);
-        let inner = Arc::clone(&self.inner);
-        let release = RawEffect::from_fn(move || {
-            inner.release(permits);
-            RawExit::unit()
-        });
-        RawEffect::uninterruptible_mask(move |restore| {
+    pub fn with_permits(&self, key: K, permits: usize, effect: Effect) -> Effect {
+        let (take, release) = (self.take(key, permits), self.release(permits));
+        Effect::uninterruptible_mask(move |restore| {
             let guarded = restore.apply(effect.clone()).ensuring(release.clone());
             restore.apply(take.clone()).zip_right(guarded)
         })
@@ -238,37 +239,37 @@ where
 }
 
 /// Waits, interruptibly, for a request queued when the free permits did not suffice.
-fn queued<K>(inner: Arc<Inner<K>>, key: K, permits: usize) -> RawEffect
+fn queued<K>(inner: Arc<Inner<K>>, key: K, permits: usize) -> Effect
 where
     K: Eq + Clone + Send + Sync + 'static,
 {
-    RawEffect::from_future(move || {
+    Effect::from_future(move || {
         let (inner, key) = (Arc::clone(&inner), key.clone());
         async move {
             let id = {
                 let mut state = lock(&inner.state);
                 if state.try_take(permits) {
-                    return RawExit::unit();
+                    return Exit::unit();
                 }
                 state.enqueue(key, permits)
             };
             let signal = Arc::clone(&inner);
             let mut request = Request { inner, id, permits, granted: false };
             wait_until(&signal.granted, || request.try_proceed()).await;
-            RawExit::unit()
+            Exit::unit()
         }
     })
 }
 
-impl<K> Clone for RawPartitionedSemaphore<K> {
+impl<K> Clone for PartitionedSemaphore<K> {
     fn clone(&self) -> Self {
         Self { inner: Arc::clone(&self.inner) }
     }
 }
 
-impl<K> fmt::Debug for RawPartitionedSemaphore<K> {
+impl<K> fmt::Debug for PartitionedSemaphore<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RawPartitionedSemaphore")
+        f.debug_struct("PartitionedSemaphore")
             .field("capacity", &self.inner.capacity)
             .finish_non_exhaustive()
     }

@@ -3,8 +3,8 @@
 use std::convert::Infallible;
 
 use effect_std::{
-    Cause, Concurrency, Cron, CronField, CronParseError, Defect, Effect, Exit, NoRequirements,
-    RunError, Schedule, ScheduleMetadata,
+    Cause, Concurrency, Cron, CronField, CronParseError, Defect, Effect, Effectful, Exit,
+    NoRequirements, RunError, Schedule, ScheduleMetadata,
 };
 
 fn assert_send_sync<T: Send + Sync>() {}
@@ -23,7 +23,7 @@ fn effects_fibers_and_runtime_values_cross_threads() {
 #[test]
 fn schedules_retry_and_repeat_effects() {
     let failing: Effect<u8, String> = Effect::fail(String::from("busy"));
-    let retried = failing.retry(Schedule::recurs(2).while_(|meta| meta.input == "busy"));
+    let retried = failing.retry(Schedule::recurs(2).while_input(|meta| meta.input == "busy"));
     assert!(matches!(retried.run_sync(), Err(RunError::Fail(error)) if error == "busy"));
 
     let tick: Effect<u8, String> = Effect::succeed(1);
