@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 use std::io::ErrorKind;
-use std::sync::Arc;
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
 use effect_rt::{Context, Effect, Exit, Fiber, ForkOptions, Latch, Value, Worker};
@@ -203,4 +205,111 @@ async fn dropping_the_last_handle_stops_the_worker_thread() {
     assert!(clone.run(Effect::unit(), Context::empty()).await.is_success());
     drop(clone);
     exited.opened().await;
+}
+
+/// A latch a thread blocks on until the test releases it.
+#[derive(Clone, Default)]
+struct Release(Arc<(Mutex<bool>, Condvar)>);
+
+impl Release {
+    fn open(&self) {
+        let (released, changed) = &*self.0;
+        *released.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        changed.notify_all();
+    }
+
+    fn wait(&self) {
+        let (released, changed) = &*self.0;
+        let mut released = released.lock().unwrap_or_else(PoisonError::into_inner);
+        while !*released {
+            released = changed.wait(released).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// Releases its latch when dropped, so a failing test never leaves a thread, or the runtime
+/// joining it, waiting.
+struct ReleaseOnDrop(Release);
+
+impl Drop for ReleaseOnDrop {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+/// Holds its thread's exit, as a slow thread-local destructor would: announces the exit, waits
+/// for the release, then records that the thread is done.
+struct HoldExit {
+    exiting: Gate,
+    release: Release,
+    exited: Arc<AtomicBool>,
+}
+
+impl Drop for HoldExit {
+    fn drop(&mut self) {
+        self.exiting.open();
+        self.release.wait();
+        self.exited.store(true, Ordering::SeqCst);
+    }
+}
+
+thread_local! {
+    static HELD_EXIT: RefCell<Option<HoldExit>> = const { RefCell::new(None) };
+}
+
+#[tokio::test]
+async fn every_shutdown_waits_until_the_worker_thread_has_exited() {
+    let (exiting, release, exited) = (Gate::new(), Release::default(), Arc::default());
+    let _release = ReleaseOnDrop(release.clone());
+    let worker = Worker::new("joined-worker").expect("starts");
+    let hold = (exiting.clone(), release.clone(), Arc::clone(&exited));
+    let install = Effect::from_fn(move || {
+        let (exiting, release, exited) = hold.clone();
+        HELD_EXIT.with(|held| *held.borrow_mut() = Some(HoldExit { exiting, release, exited }));
+        Exit::unit()
+    });
+    assert!(worker.run(install, Context::empty()).await.is_success());
+
+    let other = worker.clone();
+    let (mut first, mut second) = (pin!(worker.shutdown()), pin!(other.shutdown()));
+    tokio::select! {
+        biased;
+        () = &mut first => panic!("a shutdown finished while the worker thread was still exiting"),
+        () = &mut second => panic!("a shutdown finished while the worker thread was still exiting"),
+        () = exiting.opened() => {}
+    }
+    tokio::select! {
+        biased;
+        () = &mut first => panic!("a shutdown finished while the worker thread was still exiting"),
+        () = &mut second => panic!("a shutdown finished while the worker thread was still exiting"),
+        () = std::future::ready(()) => {}
+    }
+    release.open();
+    tokio::join!(first, second);
+
+    assert!(exited.load(Ordering::SeqCst), "the worker thread finished exiting");
+}
+
+#[tokio::test]
+async fn shutdown_on_the_workers_own_thread_returns_and_lets_the_caller_finish() {
+    let log = Log::default();
+    let worker = Worker::new("self-stopping-worker").expect("starts");
+    let stopping = worker.clone();
+    let stop_from_inside = Effect::from_future(move || {
+        let worker = stopping.clone();
+        async move {
+            worker.shutdown().await;
+            Exit::unit()
+        }
+    });
+    let effect = stop_from_inside
+        .zip_right(record(&log, "caller continues"))
+        .uninterruptible()
+        .ensuring(record(&log, "caller finalized"));
+
+    let settled = tokio::time::timeout(PATIENCE, worker.run(effect, Context::empty())).await;
+    assert!(settled.is_ok(), "the caller's run never settled");
+    assert_eq!(entries(&log), vec!["caller continues", "caller finalized"]);
+    let joined = tokio::time::timeout(PATIENCE, worker.shutdown()).await;
+    assert!(joined.is_ok(), "an outside shutdown never joined the stopped worker");
 }

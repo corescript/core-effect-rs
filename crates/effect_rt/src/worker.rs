@@ -5,7 +5,7 @@ use std::io;
 use std::pin::{Pin, pin};
 use std::sync::{Arc, Mutex, Weak};
 use std::task::{Context as TaskContext, Poll};
-use std::thread::{self, JoinHandle};
+use std::thread::{self, JoinHandle, ThreadId};
 
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{Notify, watch};
@@ -144,9 +144,35 @@ impl Shared {
 /// The handles' share of a worker: stopping it once the last handle is gone.
 struct Handle {
     shared: Arc<Shared>,
+    /// The worker thread, on which a shutdown only requests the stop.
+    thread_id: ThreadId,
+    /// The worker thread until a shutdown starts joining it.
     thread: Mutex<Option<JoinHandle<()>>>,
-    /// Closes when the worker thread exits.
-    exited: watch::Receiver<()>,
+    /// Closes when the worker thread has finished its work.
+    finished: watch::Receiver<()>,
+    /// Set once the worker thread has exited and been joined.
+    joined: Arc<watch::Sender<bool>>,
+}
+
+impl Handle {
+    /// Starts joining the worker thread unless a shutdown already has, off the caller's Tokio
+    /// worker thread when a Tokio runtime runs the caller, and sets `joined` once it has exited.
+    fn join_thread(&self) {
+        let Some(thread) = lock(&self.thread).take() else {
+            return;
+        };
+        let joined = Arc::clone(&self.joined);
+        let join = move || {
+            // A worker thread runs no user code outside fibers, which catch panics, so its
+            // result says nothing a caller could act on.
+            drop(thread.join());
+            joined.send_replace(true);
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(join)),
+            Err(_) => join(),
+        }
+    }
 }
 
 impl Drop for Handle {
@@ -177,8 +203,10 @@ impl Drop for Unstarted {
 ///
 /// Dropping a [`WorkerRunFuture`] interrupts its fiber without ever aborting the thread, so its
 /// finalizers and uninterruptible regions still finish there. [`Worker::shutdown`] stops the
-/// worker gracefully, interrupting every fiber still running on it; dropping the last handle
-/// requests the same stop without waiting for it, so the thread never outlives its work.
+/// worker gracefully, interrupting every fiber still running on it, and waits for its thread to
+/// exit — unless it is called on that very thread, where it only requests the stop. Dropping the
+/// last handle requests the same stop without waiting for it, so the thread never outlives its
+/// work.
 ///
 /// ```
 /// use effect_rt::{Context, Effect, Exit, Value, Worker};
@@ -225,16 +253,22 @@ impl Worker {
             tracker: Arc::default(),
             stop: watch::channel(false).0,
         });
-        let (exit_signal, exited) = watch::channel(());
+        let (finish_signal, finished) = watch::channel(());
         let serving = Arc::clone(&shared);
         let thread = thread::Builder::new().name(shared.label.clone()).spawn(move || {
             let mut runtime = runtime;
             if let Some(runtime) = runtime.0.take() {
                 runtime.block_on(serving.serve(driver));
             }
-            drop(exit_signal);
+            drop(finish_signal);
         })?;
-        let handle = Handle { shared, thread: Mutex::new(Some(thread)), exited };
+        let handle = Handle {
+            shared,
+            thread_id: thread.thread().id(),
+            thread: Mutex::new(Some(thread)),
+            finished,
+            joined: Arc::new(watch::channel(false).0),
+        };
         Ok(Self { handle: Arc::new(handle) })
     }
 
@@ -272,28 +306,29 @@ impl Worker {
     /// daemons and detached fibers included, as well as any that start meanwhile — and waits for
     /// all of them and their finalizers to finish before it stops its scheduler and its thread.
     ///
-    /// Waiting never blocks the caller's thread: the thread is joined on Tokio's blocking pool
-    /// when a Tokio runtime runs the caller. Calling it again, or on a clone, waits for the same
-    /// stop.
+    /// Called outside the worker, it completes once the worker's thread has exited, its
+    /// thread-local destructors included; every call, concurrent ones and calls on clones
+    /// included, waits for that same exit. Waiting never blocks the caller's thread: the thread
+    /// is joined on Tokio's blocking pool when a Tokio runtime runs the caller.
+    ///
+    /// Called on the worker's own thread, as by an effect running on the worker, it requests the
+    /// stop and completes at once, since the thread cannot wait for its own exit. The calling
+    /// fiber is interrupted like every other, so it and its finalizers finish before the thread
+    /// exits; an uninterruptible caller runs on until its region ends.
     pub async fn shutdown(&self) {
-        self.handle.shared.request_stop();
-        let mut exited = self.handle.exited.clone();
-        // The worker thread never signals; its exit closes the channel.
-        while exited.changed().await.is_ok() {}
-        let thread = lock(&self.handle.thread).take();
-        if let Some(thread) = thread {
-            reap(thread).await;
+        let handle = &self.handle;
+        handle.shared.request_stop();
+        if thread::current().id() == handle.thread_id {
+            return;
         }
-    }
-}
-
-/// Joins a worker thread that has finished its work, off the caller's Tokio worker thread.
-async fn reap(thread: JoinHandle<()>) {
-    // A worker thread runs no user code outside fibers, which catch panics, so its result says
-    // nothing a caller could act on.
-    match tokio::runtime::Handle::try_current() {
-        Ok(runtime) => drop(runtime.spawn_blocking(move || thread.join()).await),
-        Err(_) => drop(thread.join()),
+        let mut finished = handle.finished.clone();
+        // The worker thread never signals; finishing its work closes the channel. Waiting for
+        // that first keeps the blocking pool free while the worker drains.
+        while finished.changed().await.is_ok() {}
+        handle.join_thread();
+        let mut joined = handle.joined.subscribe();
+        // The handle keeps the sender alive, so the wait ends only once the thread is joined.
+        drop(joined.wait_for(|joined| *joined).await);
     }
 }
 

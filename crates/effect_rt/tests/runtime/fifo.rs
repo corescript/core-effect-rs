@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use effect_rt::{
     Concurrency, Context, Effect, Exit, Fiber, FifoScheduler, ForkOptions, Latch, Scheduler, Value,
@@ -165,4 +166,47 @@ async fn a_driver_runs_on_a_local_set_of_a_current_thread_runtime() {
         .await;
 
     assert_eq!(success::<u8>(exit), 7);
+}
+
+/// Starts a task on `scheduler` that marks `ran` when it runs.
+fn mark(scheduler: &FifoScheduler, ran: &Arc<AtomicBool>) {
+    let ran = Arc::clone(ran);
+    let task = Box::pin(async move { ran.store(true, Ordering::SeqCst) });
+    assert!(scheduler.spawn(task).is_ok(), "the driver is running");
+}
+
+// The driver runs on its own thread while this one spawns a task the moment the previous task
+// has run, as the driver is about to find itself idle, and then waits for quiescence.
+#[test]
+fn quiescence_is_never_reported_before_a_task_spawned_earlier_runs() {
+    let (scheduler, driver) = FifoScheduler::new();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let driving = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().expect("starts");
+        runtime.block_on(async move {
+            tokio::select! {
+                () = driver.drive() => {}
+                _ = stopped => {}
+            }
+        });
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread().build().expect("starts");
+    runtime.block_on(async {
+        for round in 0..20_000 {
+            let previous = Arc::new(AtomicBool::new(false));
+            mark(&scheduler, &previous);
+            while !previous.load(Ordering::SeqCst) {
+                std::hint::spin_loop();
+            }
+            let next = Arc::new(AtomicBool::new(false));
+            mark(&scheduler, &next);
+            assert!(scheduler.until_idle(u64::MAX).await.is_ok(), "the scheduler settles");
+            assert!(
+                next.load(Ordering::SeqCst),
+                "round {round}: quiescence reported while a task was still ready"
+            );
+        }
+    });
+    drop(stop);
+    driving.join().expect("the driver thread stops");
 }

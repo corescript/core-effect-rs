@@ -138,3 +138,25 @@ fn runtime_names_and_synchronous_primitives_are_public() {
     assert!(!queue.offer_sync(7));
     assert_eq!(queue.len::<Infallible, NoRequirements>().run_sync().unwrap(), 1);
 }
+
+#[tokio::test]
+async fn self_shutdown_does_not_wait_for_its_own_uninterruptible_fiber() {
+    let worker = Worker::new("self-shutdown").unwrap();
+    let own_worker = worker.clone();
+    let cleaned = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed_cleanup = Arc::clone(&cleaned);
+    let stopping: Effect<()> = Effect::from_future(move || {
+        let own_worker = own_worker.clone();
+        async move { own_worker.shutdown().await }
+    })
+    .uninterruptible()
+    .ensuring(Effect::sync(move || {
+        observed_cleanup.store(true, std::sync::atomic::Ordering::SeqCst);
+    }));
+    let exit =
+        tokio::time::timeout(std::time::Duration::from_secs(1), worker.run_exit(stopping)).await;
+    let exit = exit.expect("self-shutdown must return so its own fiber can finish");
+    assert!(exit.is_success() || exit.cause().is_some_and(Cause::is_interrupted_only));
+    assert!(cleaned.load(std::sync::atomic::Ordering::SeqCst));
+    worker.shutdown().await;
+}

@@ -76,6 +76,8 @@ Run the checked-in cart application with `mise run cart-demo`. It uses trait ser
 
 For isolated execution, construct `Worker::new("cart-worker")?`, await `worker.run(effect)`, then await `worker.shutdown()`. Construction returns an `io::Error` if its thread or runtime cannot start. A worker runs fibers on one named OS thread, in FIFO ready order. Dropping a run future interrupts its fiber cooperatively, preserving uninterruptible cleanup. Shutdown stops admission, interrupts outstanding fibers, waits for their cleanup, and joins the thread without blocking the caller's executor.
 
+Every external shutdown caller waits for the same completed thread join, including thread-local destruction. Calling `shutdown` on that Worker's own thread requests the stop and returns instead: waiting for its own thread to exit would deadlock, particularly in an uninterruptible effect. Its current fiber and finalizers can finish; an external shutdown call can then wait for the thread.
+
 ## Limits and edge cases
 
 - An effect can run many times, so the variables an `effect!` body captures, and the parameters an `#[effect_fn]` body uses, are cloned at the start of each run: they must be `Clone + Send + Sync + 'static`. To call a captured closure, write `(f)(x)`; a name used only as `f(x)` is taken to be a function.

@@ -71,8 +71,10 @@ impl Worker {
         exit_from_raw(self.raw.run(effect.into_raw(), context.into_raw()).await)
     }
 
-    /// Stops admission, interrupts active work, waits for cleanup, and joins without blocking.
-    /// Repeated calls wait for the same shutdown.
+    /// Stops admission and interrupts active work, preserving cleanup.
+    ///
+    /// External callers all wait for the same completed thread join without blocking their
+    /// executor. On this worker's own thread, requests shutdown and returns without self-joining.
     pub async fn shutdown(&self) {
         self.raw.shutdown().await;
     }

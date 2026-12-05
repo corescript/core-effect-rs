@@ -106,18 +106,21 @@ impl Shared {
         }
     }
 
-    /// Records that no task is ready or running, if so, and wakes every idleness waiter.
-    fn settle(&self) {
-        let quiet = {
-            let state = lock(&self.state);
-            state.ready.is_empty() && self.active.load(Ordering::SeqCst) == 0
+    /// When no task is ready, records that the scheduler is idle and wakes every idleness
+    /// waiter, deciding both under one lock so no task can be spawned or woken in between;
+    /// returns whether it was idle. Only the driver calls it, between turns, so no task is
+    /// running then.
+    fn settle(&self) -> bool {
+        let waiters = {
+            let mut state = lock(&self.state);
+            if !state.ready.is_empty() {
+                return false;
+            }
+            state.idle_epoch += 1;
+            self.take_idle_waiters(&mut state)
         };
-        if quiet {
-            self.wake_idle_waiters(|state| {
-                state.idle_epoch += 1;
-                true
-            });
-        }
+        wake_all(waiters);
+        true
     }
 
     /// Wakes every idleness waiter when `due` says so; the waiters still waiting register again.
@@ -127,13 +130,21 @@ impl Shared {
             if !due(&mut state) {
                 return;
             }
-            state.deadline = u64::MAX;
-            self.deadline.store(u64::MAX, Ordering::SeqCst);
-            mem::take(&mut state.idle_waiters)
+            self.take_idle_waiters(&mut state)
         };
-        for waiter in waiters {
-            waiter.wake();
-        }
+        wake_all(waiters);
+    }
+
+    fn take_idle_waiters(&self, state: &mut State) -> Vec<Waker> {
+        state.deadline = u64::MAX;
+        self.deadline.store(u64::MAX, Ordering::SeqCst);
+        mem::take(&mut state.idle_waiters)
+    }
+}
+
+fn wake_all(waiters: Vec<Waker>) {
+    for waiter in waiters {
+        waiter.wake();
     }
 }
 
@@ -317,10 +328,9 @@ impl FifoDriver {
             }
             let mut woken = pin!(shared.wake_driver.notified());
             woken.as_mut().enable();
-            if !lock(&shared.state).ready.is_empty() {
+            if !shared.settle() {
                 continue;
             }
-            shared.settle();
             woken.await;
             budget = TURNS_PER_TICK;
         }
