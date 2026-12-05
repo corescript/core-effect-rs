@@ -67,7 +67,7 @@ jobs:
                       echo "::error::This repository is public and has no LICENSE. Copy $template to LICENSE, put this year in its copyright line, and add MIT to the package metadata (AGENTS.md)."
                       status=1
                   elif [ "$(sed -n 1p LICENSE)" != "MIT License" ] ||
-                      ! sed -n 3p LICENSE | grep -qE '^Copyright \(c\) [0-9]{4} .+$' ||
+                      ! sed -n 3p LICENSE | grep -E '^Copyright \(c\) [0-9]{4} .+$' >/dev/null ||
                       ! diff -q <(sed 3d LICENSE) <(sed 3d "$template") >/dev/null; then
                       echo "::error::LICENSE is not the MIT License in $template, with a year and holder in its copyright line."
                       status=1
@@ -85,7 +85,7 @@ jobs:
                   fi
                   # The root manifest describes what ships, so it must declare the license itself.
                   for manifest in Cargo.toml package.json metadata.lua; do
-                      if [ -f "$manifest" ] && ! printf '%s\n' "$declared" | cut -d: -f1 | grep -qxF "$manifest"; then
+                      if [ -f "$manifest" ] && ! printf '%s\n' "$declared" | cut -d: -f1 | grep -xF "$manifest" >/dev/null; then
                           echo "::error::$manifest declares no license. Add MIT to it (AGENTS.md)."
                           status=1
                       fi
