@@ -160,3 +160,19 @@ async fn self_shutdown_does_not_wait_for_its_own_uninterruptible_fiber() {
     assert!(cleaned.load(std::sync::atomic::Ordering::SeqCst));
     worker.shutdown().await;
 }
+
+#[tokio::test]
+async fn worker_futures_can_join_non_send_local_tasks() {
+    let worker = Worker::new("local-consumer-worker").unwrap();
+    let local: Effect<u32> = Effect::from_future(|| async {
+        tokio::task::spawn_local(async {
+            let answer = std::rc::Rc::new(42);
+            tokio::task::yield_now().await;
+            *answer
+        })
+        .await
+        .unwrap()
+    });
+    assert_eq!(worker.run(local).await.unwrap(), 42);
+    worker.shutdown().await;
+}

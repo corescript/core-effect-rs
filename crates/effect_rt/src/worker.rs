@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle, ThreadId};
 
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{Notify, watch};
+use tokio::task::LocalSet;
 
 use crate::context::Context;
 use crate::defect::Defect;
@@ -197,9 +198,11 @@ impl Drop for Unstarted {
 /// counterpart of an actor.
 ///
 /// Each worker owns an OS thread, named after its label, running a `current_thread` Tokio runtime
-/// whose only job is to drive a [`FifoScheduler`]. Effects run there, and so do the fibers they
-/// fork, taking their turns strictly in the order they become ready; timers and I/O they await
-/// use the worker's runtime. Clones share the worker.
+/// and a [`LocalSet`] whose only job is to drive a [`FifoScheduler`].
+/// Effects run there, and so do the fibers they fork, taking their turns strictly in the order
+/// they become ready; timers and I/O they await use the worker's runtime, and the futures they
+/// await may start `!Send` work on the worker's thread with [`tokio::task::spawn_local`]. Clones
+/// share the worker.
 ///
 /// Dropping a [`WorkerRunFuture`] interrupts its fiber without ever aborting the thread, so its
 /// finalizers and uninterruptible regions still finish there. [`Worker::shutdown`] stops the
@@ -258,7 +261,7 @@ impl Worker {
         let thread = thread::Builder::new().name(shared.label.clone()).spawn(move || {
             let mut runtime = runtime;
             if let Some(runtime) = runtime.0.take() {
-                runtime.block_on(serving.serve(driver));
+                runtime.block_on(LocalSet::new().run_until(serving.serve(driver)));
             }
             drop(finish_signal);
         })?;

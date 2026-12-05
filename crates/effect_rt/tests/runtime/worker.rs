@@ -313,3 +313,22 @@ async fn shutdown_on_the_workers_own_thread_returns_and_lets_the_caller_finish()
     let joined = tokio::time::timeout(PATIENCE, worker.shutdown()).await;
     assert!(joined.is_ok(), "an outside shutdown never joined the stopped worker");
 }
+
+#[tokio::test]
+async fn effects_on_a_worker_can_run_local_tasks_on_its_thread() {
+    let worker = Worker::new("local-worker").expect("starts");
+    let local_work = Effect::from_future(|| async {
+        let local = tokio::task::spawn_local(async {
+            let shared = std::rc::Rc::new(41);
+            (*shared + 1, thread::current().name().map(String::from))
+        });
+        match local.await {
+            Ok(result) => Exit::Success(Value::owned(result)),
+            Err(error) => Exit::die(effect_rt::Defect::new(error.to_string())),
+        }
+    });
+
+    let exit = worker.run(local_work, Context::empty()).await;
+    assert_eq!(success::<(i32, Option<String>)>(exit), (42, Some(String::from("local-worker"))));
+    worker.shutdown().await;
+}
