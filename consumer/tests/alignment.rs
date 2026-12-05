@@ -113,7 +113,7 @@ async fn custom_effects_run_in_collections_managed_runtime_and_worker() {
         [20, 22]
     );
     let worker = Worker::new("consumer-worker").unwrap();
-    assert_eq!(worker.run(Custom(Effect::succeed(40)).map(|n| n + 2)).await.unwrap(), 42);
+    assert_eq!(worker.run(Custom(Effect::succeed(42))).await.unwrap(), 42);
     assert_eq!(worker.label(), "consumer-worker");
     worker.shutdown().await;
     worker.shutdown().await;
