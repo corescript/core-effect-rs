@@ -464,3 +464,74 @@ async fn work_is_refused_from_the_moment_the_stop_is_requested() {
     assert!(tokio::time::timeout(PATIENCE, stopping).await.is_ok(), "shutdown never finished");
     assert!(blocker.is_done());
 }
+
+#[test]
+fn a_shutdown_given_up_on_a_busy_blocking_pool_holds_back_no_later_shutdown() {
+    let host = tokio::runtime::Runtime::new().expect("starts");
+    let busy = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("starts");
+    let release = Release::default();
+    let _release = ReleaseOnDrop(release.clone());
+    let (worker, exited) = (Worker::new("busy-pool-worker").expect("starts"), Gate::new());
+    let watching = exited.clone();
+    let install = Effect::from_fn(move || {
+        ON_THREAD_EXIT.with(|guard| *guard.borrow_mut() = Some(OpenOnDrop(watching.clone())));
+        Exit::unit()
+    });
+    assert!(host.block_on(worker.run(install, Context::empty())).is_success());
+    let (occupied, pool_busy) = std::sync::mpsc::channel();
+    let holding = release.clone();
+    drop(busy.spawn_blocking(move || {
+        occupied.send(()).expect("the test is waiting");
+        holding.wait();
+    }));
+    pool_busy.recv().expect("the blocking thread starts");
+
+    // The first caller's join can only queue behind the busy blocking thread; then it gives up.
+    let first = worker.clone();
+    busy.block_on(async move {
+        let mut giving_up = pin!(first.shutdown());
+        tokio::select! {
+            biased;
+            () = &mut giving_up => panic!("a join ran on a blocking pool with no free thread"),
+            () = exited.opened() => {}
+        }
+        tokio::select! {
+            biased;
+            () = &mut giving_up => panic!("a join ran on a blocking pool with no free thread"),
+            () = std::future::ready(()) => {}
+        }
+    });
+
+    let later = host.block_on(async { tokio::time::timeout(PATIENCE, worker.shutdown()).await });
+    assert!(later.is_ok(), "a later shutdown waited for a join queued on another busy pool");
+}
+
+#[tokio::test]
+async fn fibers_forked_while_draining_are_interrupted_so_shutdown_finishes() {
+    let (entered, forked) = (Gate::new(), Arc::new(Mutex::new(None::<Arc<Fiber>>)));
+    let keeping = Arc::clone(&forked);
+    let finalizer = Effect::never().fork_daemon(ForkOptions::new()).flat_map(move |child| {
+        match child.take::<Arc<Fiber>>() {
+            Ok(child) => {
+                *keeping.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
+                Effect::unit()
+            }
+            Err(defect) => Effect::die(defect),
+        }
+    });
+    let effect = entered.opening().zip_right(Effect::never()).ensuring(finalizer);
+    let worker = Worker::new("forever-daemon-worker").expect("starts");
+    let fiber = worker.run_fork(effect, Context::empty());
+    entered.opened().await;
+
+    let stopped = tokio::time::timeout(PATIENCE, worker.shutdown()).await;
+    assert!(stopped.is_ok(), "shutdown waited forever for a fiber forked while draining");
+    assert!(failure(finished(&fiber).await).is_interrupted_only());
+    let child = forked.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let child = child.expect("the finalizer forked");
+    assert!(failure(finished(&child).await).is_interrupted_only());
+}

@@ -148,57 +148,67 @@ impl Tracker {
 }
 
 /// The worker thread's join, shared by every shutdown so that each waits for the same exit.
+///
+/// The thread stays here until a join actually starts: each waiting shutdown queues an attempt
+/// on its own blocking pool, the first attempt to run takes the thread and joins it, and later
+/// ones find nothing left to do, so no caller's busy pool holds back another caller.
 struct ThreadJoin {
-    /// The worker thread, until a shutdown joins it.
+    /// The worker thread, until a join starts.
     thread: Mutex<Option<JoinHandle<()>>>,
-    /// Whether the thread has been joined. A join dropped before it ran notifies too, so
+    /// Whether the thread has been joined. An attempt dropped before it ran notifies too, so
     /// waiting shutdowns try again.
     joined: watch::Sender<bool>,
 }
 
 impl ThreadJoin {
-    /// Joins the worker thread unless a shutdown already is: on the blocking pool of the Tokio
-    /// runtime running the caller, or on the caller's thread when no runtime runs it or its
-    /// runtime no longer runs blocking work.
-    fn start(self: &Arc<Self>) {
+    /// Joins the worker thread on the calling thread, unless a join has started already.
+    fn join(&self) {
         let Some(thread) = lock(&self.thread).take() else {
             return;
         };
-        let joining = Joining { thread: Some(thread), join: Arc::clone(self) };
+        // A worker thread runs no user code outside fibers, which catch panics, so its result
+        // says nothing a caller could act on.
+        drop(thread.join());
+        self.joined.send_replace(true);
+    }
+
+    /// Has the worker thread joined, unless a join has started already: on the blocking pool of
+    /// the Tokio runtime running the caller, or on the caller's thread when no runtime runs it
+    /// or its runtime no longer runs blocking work.
+    fn attempt(self: &Arc<Self>) {
+        if lock(&self.thread).is_none() {
+            return;
+        }
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            joining.finish();
+            self.join();
             return;
         };
-        drop(runtime.spawn_blocking(move || joining.finish()));
-        // A runtime shutting down drops the join unrun, which hands the thread back.
-        let refused = lock(&self.thread).take();
-        if let Some(thread) = refused {
-            Joining { thread: Some(thread), join: Arc::clone(self) }.finish();
+        let attempt = Attempt { join: Arc::clone(self), ran: false };
+        let queued = runtime.spawn_blocking(move || attempt.run());
+        // A runtime shutting down finishes the attempt at once, without running it.
+        if queued.is_finished() {
+            self.join();
         }
     }
 }
 
-/// A join of the worker thread; dropped before it ran, it hands the thread back for another try.
-struct Joining {
-    thread: Option<JoinHandle<()>>,
+/// A join attempt queued on a blocking pool; dropped before it ran, it wakes the waiting
+/// shutdowns so they can try again.
+struct Attempt {
     join: Arc<ThreadJoin>,
+    ran: bool,
 }
 
-impl Joining {
-    fn finish(mut self) {
-        if let Some(thread) = self.thread.take() {
-            // A worker thread runs no user code outside fibers, which catch panics, so its
-            // result says nothing a caller could act on.
-            drop(thread.join());
-        }
-        self.join.joined.send_replace(true);
+impl Attempt {
+    fn run(mut self) {
+        self.ran = true;
+        self.join.join();
     }
 }
 
-impl Drop for Joining {
+impl Drop for Attempt {
     fn drop(&mut self) {
-        if let Some(thread) = self.thread.take() {
-            *lock(&self.join.thread) = Some(thread);
+        if !self.ran {
             self.join.joined.send_modify(|_| {});
         }
     }
@@ -358,14 +368,16 @@ impl Worker {
     ///
     /// The fiber starts at once, before the future is polled. Dropping the future before the
     /// fiber finishes interrupts the fiber, which still runs its finalizers on the worker. Once
-    /// the worker is shutting down, the future completes with a defect.
+    /// the worker is shutting down, the future completes with a defect, unless one of the
+    /// worker's own unfinished fibers calls it, as [`Worker::shutdown`] describes.
     pub fn run(&self, effect: Effect, context: Context) -> WorkerRunFuture {
         WorkerRunFuture { awaiting: Awaiting::new(self.run_fork(effect, context)) }
     }
 
     /// Starts `effect` on a new root fiber on this worker, as [`Worker::run`] does, and returns
     /// the fiber without waiting. Once the worker is shutting down, the fiber has already
-    /// finished with a defect.
+    /// finished with a defect, unless one of the worker's own unfinished fibers calls it, as
+    /// [`Worker::shutdown`] describes.
     #[must_use]
     pub fn run_fork(&self, effect: Effect, context: Context) -> Arc<Fiber> {
         spawn(effect, self.handle.shared.on_worker(context), None, true, false)
@@ -383,10 +395,11 @@ impl Worker {
     ///
     /// Called outside the worker, it completes once the worker's thread has exited, its
     /// thread-local destructors included; every call, concurrent ones and calls on clones
-    /// included, waits for that same exit. The thread is joined on the blocking pool of the
-    /// Tokio runtime running the caller, so waiting does not block the caller's thread; with no
-    /// runtime, or one that is shutting down and no longer runs blocking work, it is joined on
-    /// the caller's thread.
+    /// included, waits for that same exit. Each caller asks the blocking pool of the Tokio
+    /// runtime running it to join the thread, and the first pool to start does, so waiting does
+    /// not block the caller's thread and a caller that stops waiting holds back no other. With no
+    /// runtime, or one that is shutting down and no longer runs blocking work, the caller joins
+    /// the thread on its own thread.
     ///
     /// Called on the worker's own thread, as by an effect running on the worker, it requests the
     /// stop and completes at once, since the thread cannot wait for its own exit. The calling
@@ -404,15 +417,15 @@ impl Worker {
         while finished.changed().await.is_ok() {}
         let mut joined = handle.join.joined.subscribe();
         loop {
-            // Seen before starting, so a join dropped unrun from now on wakes this wait.
+            // Seen before attempting, so an attempt dropped unrun from now on wakes this wait.
             if *joined.borrow_and_update() {
                 return;
             }
-            handle.join.start();
+            handle.join.attempt();
             if *joined.borrow() {
                 return;
             }
-            // The handle keeps the sender alive, so this waits for the join or a dropped one.
+            // The handle keeps the sender alive, so this waits for the join or a dropped attempt.
             if joined.changed().await.is_err() {
                 return;
             }
