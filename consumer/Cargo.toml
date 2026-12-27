@@ -13,11 +13,11 @@ publish = false
 # points them at the crates' current versions, and Knope's prepare-release workflow runs it after
 # raising them (see knope.toml); until `mise run package` has run, the directories are missing.
 [dev-dependencies]
-core_effect = { path = "../target/crate/package/core_effect-0.0.0" }
-effect_macros = { path = "../target/crate/package/effect_macros-0.0.0" }
-effect_rt = { path = "../target/crate/package/effect_rt-0.0.0" }
-effect_std = { path = "../target/crate/package/effect_std-0.0.0" }
-effect_testing = { path = "../target/crate/package/effect_testing-0.0.0" }
+core_effect = { path = "../target/crate/package/core_effect-0.1.0" }
+effect_macros = { path = "../target/crate/package/effect_macros-0.1.0" }
+effect_rt = { path = "../target/crate/package/effect_rt-0.1.0" }
+effect_std = { path = "../target/crate/package/effect_std-0.1.0" }
+effect_testing = { path = "../target/crate/package/effect_testing-0.1.0" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [features]
@@ -29,10 +29,10 @@ testing = ["core_effect/testing"]
 # version. Patching crates.io to the freshly unpacked archives lets consumer/ verify the full
 # packaged workspace before those versions exist on crates.io.
 [patch.crates-io]
-effect_macros = { path = "../target/crate/package/effect_macros-0.0.0" }
-effect_rt = { path = "../target/crate/package/effect_rt-0.0.0" }
-effect_std = { path = "../target/crate/package/effect_std-0.0.0" }
-effect_testing = { path = "../target/crate/package/effect_testing-0.0.0" }
+effect_macros = { path = "../target/crate/package/effect_macros-0.1.0" }
+effect_rt = { path = "../target/crate/package/effect_rt-0.1.0" }
+effect_std = { path = "../target/crate/package/effect_std-0.1.0" }
+effect_testing = { path = "../target/crate/package/effect_testing-0.1.0" }
 
 # Its own workspace, as a separate project would be. Its Cargo.lock is not committed, so every run
 # resolves the workspace's dependencies the way a new downstream project would today.

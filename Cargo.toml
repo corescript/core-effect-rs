@@ -23,10 +23,10 @@ rust-version = "1.100"
 # Each internal entry's `version` is owned by that crate's Knope package (knope.toml), together
 # with the crate's own Cargo.toml and Cargo.lock. Do not edit them by hand.
 [workspace.dependencies]
-effect_macros = { version = "0.0.0", path = "crates/effect_macros" }
-effect_rt = { version = "0.0.0", path = "crates/effect_rt" }
-effect_std = { version = "0.0.0", path = "crates/effect_std" }
-effect_testing = { version = "0.0.0", path = "crates/effect_testing" }
+effect_macros = { version = "0.1.0", path = "crates/effect_macros" }
+effect_rt = { version = "0.1.0", path = "crates/effect_rt" }
+effect_std = { version = "0.1.0", path = "crates/effect_std" }
+effect_testing = { version = "0.1.0", path = "crates/effect_testing" }
 # Finds the name under which the crate being compiled depends on `effect_std` or `core_effect`, so
 # attribute macros generate paths that resolve whichever of the two a user depends on.
 proc-macro-crate = "3"
